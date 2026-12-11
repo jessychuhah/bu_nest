@@ -44,7 +44,7 @@ export async function GET(request) {
 
   const roomsResult = await fetchAllRows(() => {
     let query = context.admin.from("rooms")
-      .select("id, hostel_id, room_number, room_type, price_per_semester, image_url, image_url_secondary, image_position")
+      .select("id, hostel_id, room_number, room_type, gender_policy, price_per_semester, image_url, image_url_secondary, image_position")
       .order("room_number");
     if (hostelIds) query = query.in("hostel_id", hostelIds);
     return query;

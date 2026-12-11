@@ -73,6 +73,7 @@ export default function StaffDashboard({ supabase, user, expectedRole, onHome })
     email: "",
     hostelId: "",
     admissionYear: String(new Date().getFullYear()),
+    gender: "prefer_not_to_say",
     roomNumber: "",
   });
   const [receiptForm, setReceiptForm] = useState({ studentName: "", studentNumber: "", amountUgx: "" });
@@ -83,7 +84,7 @@ export default function StaffDashboard({ supabase, user, expectedRole, onHome })
     contactPhone: "",
     description: "",
     facilities: "",
-    roomCategories: [{ roomType: "Single Room", roomCount: "10", roomPrice: "" }],
+    roomCategories: [{ roomType: "Single Room", roomCount: "10", roomPrice: "", genderPolicy: "mixed" }],
   });
 
   const loadDashboard = useCallback(async () => {
@@ -139,7 +140,7 @@ export default function StaffDashboard({ supabase, user, expectedRole, onHome })
           facilities: hostelForm.facilities.split(",").map((item) => item.trim()).filter(Boolean),
         }),
       });
-      setNotice(`${result.hostel.name} was registered with hostel code ${result.hostel.code}.`);
+      setNotice(`${result.hostel.name} was registered with hostel code ${result.hostel.code}. You now have landlord access to that hostel.`);
       setHostelForm((current) => ({ ...current, name: "", landmark: "", contactPhone: "", description: "", facilities: "" }));
       await loadDashboard();
     } catch (registerError) {
@@ -392,14 +393,15 @@ export default function StaffDashboard({ supabase, user, expectedRole, onHome })
                 <fieldset className="space-y-2 sm:col-span-2 lg:col-span-3">
                   <legend className="text-xs font-semibold">Room types, quantities and semester prices</legend>
                   {hostelForm.roomCategories.map((category, index) => (
-                    <div key={index} className="grid gap-2 sm:grid-cols-[1fr_130px_1fr_auto]">
+                    <div key={index} className="grid gap-2 sm:grid-cols-[1fr_110px_1fr_1fr_auto]">
                       <input required maxLength={80} aria-label={`Room type ${index + 1}`} placeholder="Room type" value={category.roomType} onChange={(event) => setHostelForm({ ...hostelForm, roomCategories: hostelForm.roomCategories.map((item, itemIndex) => itemIndex === index ? { ...item, roomType: event.target.value } : item) })} className="h-10 rounded-md border border-slate-300 px-3 text-sm font-normal" />
                       <input required type="number" min="1" max="300" aria-label={`Room count ${index + 1}`} placeholder="Quantity" value={category.roomCount} onChange={(event) => setHostelForm({ ...hostelForm, roomCategories: hostelForm.roomCategories.map((item, itemIndex) => itemIndex === index ? { ...item, roomCount: event.target.value } : item) })} className="h-10 rounded-md border border-slate-300 px-3 text-sm font-normal" />
                       <input required type="number" min="1" step="1" aria-label={`Semester price ${index + 1}`} placeholder="UGX / semester" value={category.roomPrice} onChange={(event) => setHostelForm({ ...hostelForm, roomCategories: hostelForm.roomCategories.map((item, itemIndex) => itemIndex === index ? { ...item, roomPrice: event.target.value } : item) })} className="h-10 rounded-md border border-slate-300 px-3 text-sm font-normal" />
+                      <select aria-label={`Room gender arrangement ${index + 1}`} value={category.genderPolicy} onChange={(event) => setHostelForm({ ...hostelForm, roomCategories: hostelForm.roomCategories.map((item, itemIndex) => itemIndex === index ? { ...item, genderPolicy: event.target.value } : item) })} className="h-10 rounded-md border border-slate-300 bg-white px-2 text-xs"><option value="mixed">Mixed</option><option value="male">Male only</option><option value="female">Female only</option></select>
                       {hostelForm.roomCategories.length > 1 && <button type="button" aria-label={`Remove room type ${index + 1}`} onClick={() => setHostelForm({ ...hostelForm, roomCategories: hostelForm.roomCategories.filter((_, itemIndex) => itemIndex !== index) })} className="rounded-md border border-slate-300 px-3 text-xs">Remove</button>}
                     </div>
                   ))}
-                  <button type="button" disabled={hostelForm.roomCategories.length >= 20} onClick={() => setHostelForm({ ...hostelForm, roomCategories: [...hostelForm.roomCategories, { roomType: "", roomCount: "1", roomPrice: "" }] })} className="rounded-md border border-slate-300 px-3 py-2 text-xs font-semibold disabled:opacity-50">+ Add room type</button>
+                  <button type="button" disabled={hostelForm.roomCategories.length >= 20} onClick={() => setHostelForm({ ...hostelForm, roomCategories: [...hostelForm.roomCategories, { roomType: "", roomCount: "1", roomPrice: "", genderPolicy: "mixed" }] })} className="rounded-md border border-slate-300 px-3 py-2 text-xs font-semibold disabled:opacity-50">+ Add room type</button>
                 </fieldset>
                 <label className="text-xs font-semibold sm:col-span-2">Facilities (comma-separated)<input value={hostelForm.facilities} onChange={(event) => setHostelForm({ ...hostelForm, facilities: event.target.value })} placeholder="Wi-Fi, Security, Laundry" className="mt-1 h-10 w-full rounded-md border border-slate-300 px-3 text-sm font-normal" /></label>
                 <label className="text-xs font-semibold sm:col-span-2">Description<textarea rows="2" value={hostelForm.description} onChange={(event) => setHostelForm({ ...hostelForm, description: event.target.value })} className="mt-1 w-full rounded-md border border-slate-300 p-3 text-sm font-normal" /></label>
@@ -430,6 +432,11 @@ export default function StaffDashboard({ supabase, user, expectedRole, onHome })
                 </label>
                 <label className="text-xs font-semibold">Admission year
                   <input required type="number" min="2000" max="2099" value={studentForm.admissionYear} onChange={(event) => setStudentForm({ ...studentForm, admissionYear: event.target.value })} className="mt-1 h-10 w-full rounded-md border border-slate-300 px-3 text-sm font-normal" />
+                </label>
+                <label className="text-xs font-semibold">Gender
+                  <select required value={studentForm.gender} onChange={(event) => setStudentForm({ ...studentForm, gender: event.target.value })} className="mt-1 h-10 w-full rounded-md border border-slate-300 bg-white px-3 text-sm font-normal">
+                    <option value="male">Male</option><option value="female">Female</option><option value="prefer_not_to_say">Prefer not to say</option>
+                  </select>
                 </label>
                 <label className="text-xs font-semibold">Room number (optional)
                   <input maxLength={40} value={studentForm.roomNumber} onChange={(event) => setStudentForm({ ...studentForm, roomNumber: event.target.value })} className="mt-1 h-10 w-full rounded-md border border-slate-300 px-3 text-sm font-normal" />

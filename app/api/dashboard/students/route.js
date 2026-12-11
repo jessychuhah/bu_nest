@@ -29,12 +29,13 @@ export async function POST(request) {
   const hostelId = typeof body.hostelId === "string" ? body.hostelId : "";
   const admissionYear = Number(body.admissionYear);
   const roomNumber = typeof body.roomNumber === "string" ? body.roomNumber.trim() : "";
+  const gender = body.gender;
 
   if (!fullName || fullName.length > 120 || !/^[a-z0-9_]{3,24}$/.test(username)
     || !bio || bio.length > 500 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
     || !Number.isInteger(admissionYear) || admissionYear < 2000 || admissionYear > 2099
-    || roomNumber.length > 40) {
-    return apiError("Check the student name, username, bio, email, admission year, and room number.", 400);
+    || roomNumber.length > 40 || !["male", "female", "prefer_not_to_say"].includes(gender)) {
+    return apiError("Check the student name, username, bio, email, admission year, room number, and gender.", 400);
   }
 
   if (!access.isAdmin && !secretaryAssignments.some((assignment) => assignment.hostel_id === hostelId)) {
@@ -57,6 +58,7 @@ export async function POST(request) {
       room_number: roomNumber,
       hostel_id: hostelId,
       admission_year: admissionYear,
+      gender,
     },
   });
   if (error || !data.user) {

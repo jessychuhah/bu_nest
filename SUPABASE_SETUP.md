@@ -10,6 +10,7 @@ The site now uses Supabase for verified accounts, hostel/room inventory, semeste
    - [`supabase/migrations/20261211210000_staff_dashboards_and_media.sql`](./supabase/migrations/20261211210000_staff_dashboards_and_media.sql)
    - [`supabase/migrations/20261211224500_student_profiles_and_room_gallery.sql`](./supabase/migrations/20261211224500_student_profiles_and_room_gallery.sql)
    - [`supabase/migrations/20261211233000_dashboards_receipts_support.sql`](./supabase/migrations/20261211233000_dashboards_receipts_support.sql)
+   - [`supabase/migrations/20261212010000_profiles_rooms_and_chat.sql`](./supabase/migrations/20261212010000_profiles_rooms_and_chat.sql)
 3. Copy `.env.example` to `.env.local` and set:
    - `NEXT_PUBLIC_SUPABASE_URL` to the project URL.
    - `NEXT_PUBLIC_SUPABASE_ANON_KEY` to the publishable/anon key.
@@ -53,7 +54,7 @@ Use the correct student number and hostel slug (`grace`, `campus`, `unistay`, or
 Staff dashboards have separate pages and are available only to signed-in accounts with the matching role:
 
 - Landlords use `/landlord` and are assigned the existing `manager` role for a hostel. They can view its bookings, pending/paid status, and confirm payments received in person.
-- Secretaries use `/secretary` and are assigned the `secretary` role. They can register hostels and initial room inventory, invite students to register, issue and download receipts, and export student/booking reports. Hostel codes are generated automatically; new listings remain unpublished until an admin approves them.
+- Secretaries use `/secretary` and are assigned the `secretary` role. They can register hostels and initial room inventory, invite students to register, issue and download receipts, and export student/booking reports. Hostel codes are generated automatically; the registering secretary is made landlord/manager for that new hostel only. New listings remain unpublished until an admin approves them.
 - Admins use `/admin` and can view platform-wide hostel, booking, and student-account records; approve listings; change hostel and room images using R2; manage landlord/secretary access; issue receipts; and permanently delete student accounts.
 - Student registration includes a unique chat username, bio, hostel, and optional current room. Students can click a profile in chat to see those details. Room booking previews use a two-photo collage; admins control both images.
 - Manual receipts take the student's registered name and BU Nest number plus the amount received. The server fills in the student's email, hostel, room, semester, and receipt number, then sends the receipt through Resend. If email delivery fails, the receipt remains recorded and the dashboard reports the failure and allows a download. Receipts retain their student details if an admin later deletes that account.
@@ -64,11 +65,16 @@ To bootstrap an administrator, first create and verify the account, then run thi
 
 ```sql
 insert into public.admin_users (user_id)
-select id from auth.users where email = 'admin@example.com'
+select id
+from auth.users
+where lower(email) = 'jessychuhah@gmail.com'
+  and email_confirmed_at is not null
 on conflict do nothing;
 ```
 
-After the first administrator is assigned, use **Landlord and secretary access** in the admin dashboard to grant hostel roles. To bootstrap staff before the dashboard is available, assign a verified account directly:
+First create and verify the `jessychuhah@gmail.com` account using the normal BU Nest sign-up flow, then run this query. Do not use a shared default password; set a unique password and change it through Supabase Auth if needed.
+
+Admins assign staff roles using **Landlord and secretary access** in the admin dashboard. A secretary who registers a hostel is automatically made its landlord/manager and can administer only that hostel. To bootstrap other staff before the dashboard is available, assign a verified account directly:
 
 ```sql
 insert into public.hostel_staff (user_id, hostel_id, role)
@@ -85,5 +91,7 @@ Payment status is currently a staff-confirmed record, not a payment-gateway tran
 ## Online friends and messages
 
 Authenticated profiles can see only public profile fields in the friend directory. Realtime presence uses an authenticated private channel; each student can appear offline using the visibility control in chat. Accepting a friend request creates a private direct conversation in Inbox. Friend requests, chat messages, unread markers, and booking changes are stored in Supabase and protected by row-level security.
+
+Chat supports categorized emoji, stickers, contact cards, polls with changeable votes, questions, and up to 8 attached files per message. Images, video, audio, PDF, text/CSV, and Office files are stored privately in R2; each file is limited to 25 MB and the total per message to 50 MB. Files are downloaded through an authenticated endpoint that verifies chat-room membership. Configure the R2 credentials before sharing files; apply the latest migration before using polls or the rich message types. Room booking is restricted by the student gender and room gender policy.
 
 The BU-number sign-in endpoint uses the server-only service-role key to look up the account email, then verifies the password through Supabase Auth. It applies a database-backed per-IP attempt limit and never returns the email address to the browser.

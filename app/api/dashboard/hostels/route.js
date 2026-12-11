@@ -30,6 +30,7 @@ export async function POST(request) {
       roomType: typeof category.roomType === "string" ? category.roomType.trim() : "",
       roomCount: Number(category.roomCount),
       roomPrice: Number(category.roomPrice),
+      genderPolicy: category.genderPolicy,
     }) : ({ roomType: "", roomCount: NaN, roomPrice: NaN }))
     : [];
   const totalRooms = roomCategories.reduce((total, category) => total + category.roomCount, 0);
@@ -41,7 +42,8 @@ export async function POST(request) {
     || roomCategories.length < 1 || roomCategories.length > 20 || totalRooms < 1 || totalRooms > 300
     || roomCategories.some((category) => !category.roomType || category.roomType.length > 80
       || !Number.isInteger(category.roomCount) || category.roomCount < 1
-      || !Number.isInteger(category.roomPrice) || category.roomPrice < 1)) {
+      || !Number.isInteger(category.roomPrice) || category.roomPrice < 1
+      || !["male", "female", "mixed"].includes(category.genderPolicy))) {
     return apiError("Provide a name, location, and valid room types, quantities, and semester prices (up to 300 rooms).", 400);
   }
 
@@ -65,6 +67,7 @@ export async function POST(request) {
     room_number: String(++roomNumber),
     room_type: category.roomType,
     price_per_semester: category.roomPrice,
+    gender_policy: category.genderPolicy,
     image_url: "/images/hostel%20display.jpeg",
   })));
   const { error: roomsError } = await context.admin.from("rooms").insert(rooms);
@@ -79,13 +82,13 @@ export async function POST(request) {
     const { error: assignmentError } = await context.admin.from("hostel_staff").insert({
       user_id: context.user.id,
       hostel_id: hostel.id,
-      role: "secretary",
+      role: "manager",
     });
     if (assignmentError) {
       const { error: cleanupError } = await context.admin.from("hostels").delete().eq("id", hostel.id);
       if (cleanupError) console.error("BU Nest unassigned hostel cleanup failed:", cleanupError.message);
-      console.error("BU Nest secretary assignment failed:", assignmentError.message);
-      return apiError("Couldn't complete hostel registration and staff assignment. Please retry.", 503);
+      console.error("BU Nest landlord assignment failed:", assignmentError.message);
+      return apiError("Couldn't complete hostel registration and landlord assignment. Please retry.", 503);
     }
   }
 

@@ -11,6 +11,7 @@ export default function AuthModal({ mode, hostels, onClose, onModeChange, onSubm
   const [password, setPassword] = useState("");
   const [hostelId, setHostelId] = useState(hostels[0]?.id || "");
   const [admissionYear, setAdmissionYear] = useState(String(new Date().getFullYear()));
+  const [gender, setGender] = useState("prefer_not_to_say");
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -29,7 +30,7 @@ export default function AuthModal({ mode, hostels, onClose, onModeChange, onSubm
     setBusy(true);
 
     try {
-      const result = await onSubmit({ mode, name, username, bio, roomNumber, email, password, hostelId, admissionYear });
+      const result = await onSubmit({ mode, name, username, bio, roomNumber, email, password, hostelId, admissionYear, gender });
       if (result?.confirmationRequired) {
         setConfirmationRequired(true);
         setStudentId(result.studentId || "");
@@ -80,6 +81,13 @@ export default function AuthModal({ mode, hostels, onClose, onModeChange, onSubm
                 </label>
                 <label className="block text-xs font-semibold">About you
                   <textarea required maxLength="500" value={bio} onChange={(event) => setBio(event.target.value)} className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-normal outline-none focus:border-blue-500" rows="2" placeholder="A short introduction" />
+                </label>
+                <label className="block text-xs font-semibold">Gender
+                  <select required value={gender} onChange={(event) => setGender(event.target.value)} className="mt-1 h-11 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm font-normal">
+                    <option value="male">Male</option>
+                    <option value="female">Female</option>
+                    <option value="prefer_not_to_say">Prefer not to say</option>
+                  </select>
                 </label>
                 <label className="block text-xs font-semibold">Hostel for your BU Nest number
                   <select required value={hostelId} onChange={(event) => setHostelId(event.target.value)} className="mt-1 h-11 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm font-normal">

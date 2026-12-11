@@ -263,7 +263,7 @@ export default function HomePage() {
     setAppError("");
     const [{ data: student, error: profileError }, { data: bookings, error: bookingError }] = await Promise.all([
       supabase.from("student_profiles")
-        .select("id, student_id, full_name, username, bio, room_number, hostel_id, admission_year, avatar_url, is_online_visible")
+        .select("id, student_id, full_name, username, bio, room_number, hostel_id, admission_year, gender, avatar_url, is_online_visible")
         .eq("id", authUser.id)
         .maybeSingle(),
       supabase.from("semester_bookings")
@@ -379,7 +379,7 @@ export default function HomePage() {
     return () => { active = false; };
   }, [supabase, userId]);
 
-  async function submitAuth({ mode, name, username, bio, roomNumber, email, password, hostelId, admissionYear }) {
+  async function submitAuth({ mode, name, username, bio, roomNumber, email, password, hostelId, admissionYear, gender }) {
     if (!supabase) {
       throw new Error("Supabase isn't configured. Add the project URL and public key to .env.local, apply the BU Nest migration, and restart the app.");
     }
@@ -396,6 +396,7 @@ export default function HomePage() {
             room_number: roomNumber.trim(),
             hostel_id: hostelId,
             admission_year: Number(admissionYear),
+            gender,
           },
           emailRedirectTo: window.location.origin,
         },
@@ -525,7 +526,7 @@ export default function HomePage() {
         </aside>
       )}
       {authMode && <AuthModal key={authMode} mode={authMode} hostels={hostels} onClose={() => setAuthMode("")} onModeChange={setAuthMode} onSubmit={submitAuth} />}
-      {profileModalOpen && profile && <StudentProfileDialog profile={profile} onClose={() => setProfileModalOpen(false)} />}
+      {profileModalOpen && profile && <StudentProfileDialog profile={profile} supabase={supabase} isOwnProfile onProfileChange={setProfile} onClose={() => setProfileModalOpen(false)} />}
       {receiptsDialogOpen && supabase && <StudentReceiptsDialog supabase={supabase} onClose={() => setReceiptsDialogOpen(false)} />}
       <SupportWidget open={supportOpen} onOpen={() => setSupportOpen(true)} onClose={() => setSupportOpen(false)} />
     </div>

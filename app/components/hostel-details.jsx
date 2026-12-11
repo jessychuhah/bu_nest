@@ -216,7 +216,7 @@ export default function HostelDetails({ hostel, supabase, user, profile, booking
               <label className="block text-xs font-semibold text-slate-700">Room number
                 <select aria-label="Room number" value={roomId} onChange={(event) => setRoomId(event.target.value)} disabled={!rooms.length} className="mt-1 h-10 w-full rounded-md border border-slate-200 bg-white px-2 text-xs font-normal disabled:bg-slate-50">
                   <option value="">{rooms.length ? "Select an available room" : "No available rooms"}</option>
-                  {rooms.map((room) => <option key={room.id} value={room.id}>Room {room.room_number} · {room.room_type}</option>)}
+                  {rooms.map((room) => <option key={room.id} value={room.id}>Room {room.room_number} · {room.room_type} · {room.gender_policy === "mixed" ? "Mixed" : room.gender_policy === "female" ? "Female" : "Male"}</option>)}
                 </select>
               </label>
               {selectedRoom && (
@@ -229,6 +229,7 @@ export default function HostelDetails({ hostel, supabase, user, profile, booking
                   <div className="p-3 text-xs">
                     <strong className="block text-slate-900">Room {selectedRoom.room_number} · {selectedRoom.room_type}</strong>
                     <span className="mt-1 block text-slate-600">UGX {selectedRoom.price_per_semester.toLocaleString("en-UG")} / semester</span>
+                    <span className="mt-1 block text-slate-500">Room arrangement: {selectedRoom.gender_policy === "mixed" ? "Mixed gender" : selectedRoom.gender_policy === "female" ? "Female" : "Male"}</span>
                   </div>
                 </div>
               )}
