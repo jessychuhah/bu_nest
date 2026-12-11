@@ -1,9 +1,9 @@
 import "./globals.css";
 
 export const metadata = {
-  title: "HostelHub | Find your student hostel",
+  title: "BU Nest | Find your student hostel",
   description:
-    "Discover verified student hostels around Busitema University. Compare rooms and semester rates.",
+    "Discover verified student hostels around Busitema University. Compare rooms, book for the semester, and connect with students.",
 };
 
 export default function RootLayout({ children }) {

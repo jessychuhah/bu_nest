@@ -1,5 +1,5 @@
 ================================================================================
-HOSTELHUB - STUDENT HOSTEL MANAGEMENT SYSTEM (ONE-PAGE BUILD BLUEPRINT)
+BU NEST - STUDENT HOSTEL MANAGEMENT SYSTEM (SCREEN-BASED BUILD BLUEPRINT)
 ================================================================================
 
 1. VISUAL & UI DESIGN SYSTEM
@@ -11,11 +11,23 @@ HOSTELHUB - STUDENT HOSTEL MANAGEMENT SYSTEM (ONE-PAGE BUILD BLUEPRINT)
   card corners, subtle drop shadows, and responsive grid layouts.
 - Core Screens:
   * Landing Page: Hero search bar (Hostel Name, Campus Location, Room Type),
-    4-column hostel grid, and Login/Sign-Up card.
+    benefits, featured hostels, and Login/Sign-Up entry points.
+  * Explore Hostels: Full-screen searchable and filterable hostel listing.
   * Hostel Details Page: Photo gallery, sticky booking/contact sidebar, tabbed
-    info (About, Rooms, Facilities, Reviews, Location), 3-column room pricing.
-  * Community & Negotiation Hub: 3-column chat layout (Room list on left,
-    active threads in center, real-time messaging + pinned admin alerts on right).
+    info (About, Rooms, Facilities, Reviews, Location), room pricing, and
+    academic-semester booking request.
+  * Community & Negotiation Hub: 3-column desktop chat and mobile tab screens
+    for Inbox, All, Unread, Pending Requests, and Find Friends. Online profiles
+    show their hostel and support friend requests.
+    Community rooms require sign-in; hostel rooms unlock after an approved
+    booking or room assignment.
+- Account & Booking Rules:
+  * Supabase Auth verifies email. BU Nest numbers follow BU + admission year +
+    four-digit access number + three-digit hostel code (e.g. BU261233333).
+  * Room selection uses live inventory; choosing a room number displays its
+    photo and semester rate before a booking request can be submitted.
+  * Sign-in accepts email or BU Nest number. Confirmation email templates must
+    include the generated number and be configured in Supabase.
 
 2. USER ROLES & PERMISSIONS
 - Student: Browse hostels, book rooms, pay full semester fees or 50% retention
@@ -24,7 +36,7 @@ HOSTELHUB - STUDENT HOSTEL MANAGEMENT SYSTEM (ONE-PAGE BUILD BLUEPRINT)
   installments/negotiations, and view occupancy and revenue analytics.
 - Secretary: Manage daily check-ins, verify Mobile Money/bank receipts, reply to
   student inquiries in the chat panel, and assign beds/rooms.
-- Super Admin (HostelHub): Verify new hostels ("Verified Hostel" badge), post
+- BU Nest Admin: Verify new hostels ("Verified Hostel" badge), post
   platform-wide pinned announcements, moderate chats, and resolve disputes.
 
 3. MUST-HAVE FEATURES
