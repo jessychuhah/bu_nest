@@ -1,1 +1,23 @@
-{}
+{
+  "/_not-found/page": "app/_not-found/page.js",
+  "/api/chat/messages/route": "app/api/chat/messages/route.js",
+  "/api/chat/files/[id]/route": "app/api/chat/files/[id]/route.js",
+  "/api/auth/student-login/route": "app/api/auth/student-login/route.js",
+  "/api/dashboard/access/route": "app/api/dashboard/access/route.js",
+  "/api/dashboard/hostels/route": "app/api/dashboard/hostels/route.js",
+  "/api/dashboard/bookings/[id]/route": "app/api/dashboard/bookings/[id]/route.js",
+  "/api/dashboard/receipts/route": "app/api/dashboard/receipts/route.js",
+  "/api/dashboard/route": "app/api/dashboard/route.js",
+  "/api/dashboard/rooms/[id]/route": "app/api/dashboard/rooms/[id]/route.js",
+  "/api/dashboard/hostels/[id]/route": "app/api/dashboard/hostels/[id]/route.js",
+  "/api/dashboard/staff/route": "app/api/dashboard/staff/route.js",
+  "/api/dashboard/students/[id]/route": "app/api/dashboard/students/[id]/route.js",
+  "/api/dashboard/students/route": "app/api/dashboard/students/route.js",
+  "/api/media/upload/route": "app/api/media/upload/route.js",
+  "/api/student/receipts/route": "app/api/student/receipts/route.js",
+  "/api/support/route": "app/api/support/route.js",
+  "/landlord/page": "app/landlord/page.js",
+  "/secretary/page": "app/secretary/page.js",
+  "/admin/page": "app/admin/page.js",
+  "/page": "app/page.js"
+}
