@@ -1,0 +1,62 @@
+================================================================================
+HOSTELHUB - STUDENT HOSTEL MANAGEMENT SYSTEM (ONE-PAGE BUILD BLUEPRINT)
+================================================================================
+
+1. VISUAL & UI DESIGN SYSTEM
+- Color Palette:
+  * Primary Dark Navy (#0F1E36): Top navigation bar, primary buttons, footer.
+  * Accent Warm Gold (#F4B41A): Call-to-action buttons, active tabs, star ratings.
+  * Backgrounds: Crisp White (#FFFFFF) cards on Soft Off-White (#F4F6F9) pages.
+- Typography & Styling: Clean sans-serif font (Inter or Poppins), 12px rounded
+  card corners, subtle drop shadows, and responsive grid layouts.
+- Core Screens:
+  * Landing Page: Hero search bar (Hostel Name, Campus Location, Room Type),
+    4-column hostel grid, and Login/Sign-Up card.
+  * Hostel Details Page: Photo gallery, sticky booking/contact sidebar, tabbed
+    info (About, Rooms, Facilities, Reviews, Location), 3-column room pricing.
+  * Community & Negotiation Hub: 3-column chat layout (Room list on left,
+    active threads in center, real-time messaging + pinned admin alerts on right).
+
+2. USER ROLES & PERMISSIONS
+- Student: Browse hostels, book rooms, pay full semester fees or 50% retention
+  deposits, join hostel chats, and message staff directly for negotiations.
+- Landlord: Manage multiple hostels, set semester rates, approve custom fee
+  installments/negotiations, and view occupancy and revenue analytics.
+- Secretary: Manage daily check-ins, verify Mobile Money/bank receipts, reply to
+  student inquiries in the chat panel, and assign beds/rooms.
+- Super Admin (HostelHub): Verify new hostels ("Verified Hostel" badge), post
+  platform-wide pinned announcements, moderate chats, and resolve disputes.
+
+3. MUST-HAVE FEATURES
+- Academic Semester Billing Engine: Display rates per Semester (UGX) with two
+  payment states: (a) Full Semester Payment for active/new students, and
+  (b) 50% End-of-Semester Retention Deposit to reserve a room for next semester.
+- Direct Negotiation Panel: 1-on-1 private chat threads between Students and
+  Landlords/Secretaries/Admins with traceable fee agreement approvals.
+- Campus Proximity Filters: Filter hostels by Busitema University landmarks
+  (Near Main Campus, Engineering Block, Library, Main Gate).
+- Live Bed & Room Inventory: Auto-update room status (Available, Reserved 50%,
+  Full) upon payment receipt approval.
+- Local Payment Support: MTN MoMo, Airtel Money, and bank slip uploads with
+  instant digital receipts.
+
+4. DON'T-HAVES (STRICT GUARDRAILS)
+- No nightly hotel date pickers: Use Academic Semester selectors instead of
+  generic daily check-in/check-out calendars for student bookings.
+- No unverified listings: Block hostels from going live until Admin-verified.
+- No public personal phone numbers: Keep initial negotiations inside the in-app
+  chat panel so all payment agreements are documented.
+- No UI clutter: Avoid pop-up ads, auto-playing videos, or multi-step forms.
+
+5. STEP-BY-STEP IMPLEMENTATION ROADMAP
+- Step 1 (Database): Build tables for Users (with role flags), Hostels, Rooms,
+  Semester_Bookings (tracking full vs. 50% deposit), and Messages.
+- Step 2 (Frontend): Build responsive views (React/Next.js/Vue + Tailwind CSS)
+  matching the Navy/Gold grid and 3-column chat interface.
+- Step 3 (Auth & Verification): Enable Email/Student ID and Google login, plus
+  an Admin verification queue for new hostel landlords.
+- Step 4 (Real-Time Chat): Connect WebSockets (Socket.io/Firebase) for live
+  group chats, 1-on-1 staff negotiations, unread badges, and pinned alerts.
+- Step 5 (Payments): Integrate Flutterwave/Pesapal for Uganda Mobile Money and
+  build a Secretary receipt-approval workflow.
+================================================================================
