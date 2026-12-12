@@ -1,6 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { renderBarcodeSvg } from "../../lib/receipt-barcode";
+import { staffRankTitles as rankTitles } from "../../lib/staff-identity";
 
 async function requestApi(supabase, path, options = {}) {
   const { data, error } = await supabase.auth.getSession();
@@ -66,6 +68,17 @@ export default function StaffDashboard({ supabase, user, expectedRole, onHome })
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState("");
   const [lastReceipt, setLastReceipt] = useState(null);
+  const [activePanel, setActivePanel] = useState("overview");
+  const [hostelPage, setHostelPage] = useState(0);
+  const [roomPages, setRoomPages] = useState({});
+  const [hostelNameDrafts, setHostelNameDrafts] = useState({});
+  const [issuedRatingCode, setIssuedRatingCode] = useState(null);
+  const [receiptSearch, setReceiptSearch] = useState("");
+  const [receiptResults, setReceiptResults] = useState([]);
+  const [receiptSearchBusy, setReceiptSearchBusy] = useState(false);
+  const [receiptSearchError, setReceiptSearchError] = useState("");
+  const [documents, setDocuments] = useState([]);
+  const [documentBusy, setDocumentBusy] = useState(false);
   const [studentForm, setStudentForm] = useState({
     fullName: "",
     username: "",
@@ -77,7 +90,7 @@ export default function StaffDashboard({ supabase, user, expectedRole, onHome })
     roomNumber: "",
   });
   const [receiptForm, setReceiptForm] = useState({ studentName: "", studentNumber: "", amountUgx: "" });
-  const [staffForm, setStaffForm] = useState({ userId: "", hostelId: "", role: "manager" });
+  const [staffForm, setStaffForm] = useState({ userId: "", hostelId: "", role: "manager", rankNumber: 2 });
   const [hostelForm, setHostelForm] = useState({
     name: "",
     landmark: "",
@@ -193,6 +206,93 @@ export default function StaffDashboard({ supabase, user, expectedRole, onHome })
     }
   }
 
+  async function saveHostelName(hostel) {
+    const name = (hostelNameDrafts[hostel.id] ?? hostel.name).trim();
+    if (!name || name === hostel.name) return;
+    setBusy(hostel.id);
+    setError("");
+    setNotice("");
+    try {
+      await requestApi(supabase, `/api/dashboard/hostels/${hostel.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ name }),
+      });
+      setHostelNameDrafts((current) => ({ ...current, [hostel.id]: name }));
+      setNotice("Hostel name updated.");
+      await loadDashboard();
+    } catch (saveError) {
+      setError(saveError.message);
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function archiveHostel(hostel) {
+    if (!window.confirm(`Archive ${hostel.name}? It will be removed from public listings, while historical bookings and receipts remain.`)) return;
+    setBusy(hostel.id);
+    setError("");
+    setNotice("");
+    try {
+      await requestApi(supabase, `/api/dashboard/hostels/${hostel.id}`, { method: "DELETE" });
+      setNotice(`${hostel.name} was archived.`);
+      await loadDashboard();
+    } catch (archiveError) {
+      setError(archiveError.message);
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function issueRatingCode(hostel) {
+    setBusy(`rating-code-${hostel.id}`);
+    setError("");
+    setIssuedRatingCode(null);
+    try {
+      const result = await requestApi(supabase, `/api/dashboard/hostels/${hostel.id}/rating-codes`, { method: "POST" });
+      setIssuedRatingCode({ ...result, hostelName: hostel.name });
+    } catch (codeError) {
+      setError(codeError.message);
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function searchReceipts(event) {
+    event.preventDefault();
+    setReceiptSearchBusy(true);
+    setReceiptSearchError("");
+    try {
+      const result = await requestApi(supabase, `/api/dashboard/receipts?q=${encodeURIComponent(receiptSearch.trim())}`);
+      setReceiptResults(result.receipts || []);
+    } catch (searchError) {
+      setReceiptSearchError(searchError.message);
+      setReceiptResults([]);
+    } finally {
+      setReceiptSearchBusy(false);
+    }
+  }
+
+  async function approveReceipt(receipt) {
+    setBusy(receipt.id);
+    setError("");
+    setNotice("");
+    try {
+      await requestApi(supabase, "/api/dashboard/receipts", {
+        method: "PATCH",
+        body: JSON.stringify({ receiptId: receipt.id, action: "approve" }),
+      });
+      setNotice(`${receipt.receipt_number} was approved for official download and printing.`);
+      setReceiptResults((current) => current.map((item) => item.id === receipt.id
+        ? { ...item, approved_at: new Date().toISOString() }
+        : item));
+      setLastReceipt((current) => current?.id === receipt.id ? { ...current, approved_at: new Date().toISOString() } : current);
+    } catch (approveError) {
+      setError(approveError.message);
+    } finally {
+      setBusy("");
+    }
+  }
+
   async function deleteStudent(student) {
     if (!window.confirm(`Permanently delete the account for ${student.full_name} (${student.student_id})? This cannot be undone.`)) return;
     setBusy(student.id);
@@ -217,9 +317,9 @@ export default function StaffDashboard({ supabase, user, expectedRole, onHome })
     try {
       await requestApi(supabase, "/api/dashboard/staff", {
         method: "POST",
-        body: JSON.stringify(staffForm),
+        body: JSON.stringify({ ...staffForm, rankNumber: Number(staffForm.rankNumber) }),
       });
-      setNotice("Hostel staff access updated.");
+      setNotice(staffForm.role === "admin" ? "Administrator role assigned." : "Hostel staff access updated.");
       await loadDashboard();
     } catch (assignError) {
       setError(assignError.message);
@@ -285,9 +385,21 @@ export default function StaffDashboard({ supabase, user, expectedRole, onHome })
     }
   }
 
-  function downloadReceipt(receipt) {
+  async function downloadReceipt(receipt) {
+    if (!receipt.approved_at) {
+      setError("An admin must approve this receipt before it can be downloaded or printed.");
+      return;
+    }
+    let barcode;
+    try {
+      barcode = await renderBarcodeSvg(receipt.barcode_value);
+    } catch {
+      setError("Couldn't generate the receipt barcode.");
+      return;
+    }
     const details = [
       ["Receipt number", receipt.receipt_number],
+      ["Barcode reference", receipt.barcode_value],
       ["Student", `${receipt.student_name} (${receipt.student_number})`],
       ["Student email", receipt.student_email],
       ["Hostel", receipt.hostel_name],
@@ -298,11 +410,11 @@ export default function StaffDashboard({ supabase, user, expectedRole, onHome })
       ["Received", new Date(receipt.issued_at).toLocaleString()],
     ];
     const rows = details.map(([label, value]) => `<tr><th>${escapeHtml(label)}</th><td>${escapeHtml(value)}</td></tr>`).join("");
-    const html = `<!doctype html><html><head><meta charset="utf-8"><title>${escapeHtml(receipt.receipt_number)}</title><style>body{font:16px Arial,sans-serif;color:#162a49;max-width:680px;margin:48px auto;padding:24px}h1{border-bottom:3px solid #e8b94f;padding-bottom:12px}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:12px;border-bottom:1px solid #ddd}th{width:35%;color:#526079}.print{margin-top:24px;padding:10px 18px;background:#162a49;color:white;border:0;border-radius:6px;cursor:pointer}@media print{.print{display:none}body{margin:0}}</style></head><body><h1>BU Nest payment receipt</h1><table>${rows}</table><button class="print" onclick="window.print()">Print receipt</button></body></html>`;
+    const html = `<!doctype html><html><head><meta charset="utf-8"><title>${escapeHtml(receipt.receipt_number)}</title><style>body{font:16px Arial,sans-serif;color:#162a49;max-width:680px;margin:48px auto;padding:24px}header{display:flex;align-items:center;gap:18px}header img{width:90px;height:90px;object-fit:contain}h1{border-bottom:3px solid #e8b94f;padding-bottom:12px}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:12px;border-bottom:1px solid #ddd}th{width:35%;color:#526079}.barcode{margin-top:20px;text-align:center}.barcode svg{max-width:100%;height:48px}.print{margin-top:24px;padding:10px 18px;background:#162a49;color:white;border:0;border-radius:6px;cursor:pointer}@media print{.print{display:none}body{margin:0}}</style></head><body><header><img src="${window.location.origin}/images/bu-nest-seal.jpg" alt="BU Nest official seal"><div><p>BU NEST · OFFICIAL RECEIPT</p><h1>Payment receipt</h1></div></header><table>${rows}</table><div class="barcode">${barcode}<p>${escapeHtml(receipt.barcode_value)}</p></div><p>Admin approved on ${escapeHtml(new Date(receipt.approved_at).toLocaleString())}</p><button class="print" onclick="window.print()">Print receipt</button></body></html>`;
     downloadFile(`${receipt.receipt_number}.html`, html, "text/html;charset=utf-8");
   }
 
-  function downloadReport() {
+  async function downloadReport() {
     const columns = ["Record type", "Student number", "Student name", "Username", "Hostel", "Room", "Semester", "Booking status", "Payment status", "Created"];
     const studentRows = (data.students || []).map((student) => [
       "Student",
@@ -328,8 +440,65 @@ export default function StaffDashboard({ supabase, user, expectedRole, onHome })
       booking.payment_status || "pending",
       booking.created_at,
     ]);
-    const content = [columns, ...studentRows, ...bookingRows].map((row) => row.map(csvCell).join(",")).join("\r\n");
-    downloadFile(`bu-nest-report-${new Date().toISOString().slice(0, 10)}.csv`, `\uFEFF${content}`, "text/csv;charset=utf-8");
+    const content = `\uFEFF${[columns, ...studentRows, ...bookingRows].map((row) => row.map(csvCell).join(",")).join("\r\n")}`;
+    setDocumentBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const { document } = await requestApi(supabase, "/api/dashboard/documents", {
+        method: "POST",
+        body: JSON.stringify({
+          documentType: "report",
+          title: `BU Nest report ${new Date().toLocaleDateString()}`,
+          content,
+        }),
+      });
+      setDocuments((current) => [document, ...current.filter((item) => item.id !== document.id)]);
+      if (document.approved_at) {
+        downloadFile(`bu-nest-report-${new Date().toISOString().slice(0, 10)}.csv`, document.content, "text/csv;charset=utf-8");
+        setNotice("Admin-approved report created and downloaded.");
+      } else {
+        setNotice("Report request submitted. An administrator must approve it before it can be downloaded.");
+      }
+    } catch (reportError) {
+      setError(reportError.message);
+    } finally {
+      setDocumentBusy(false);
+    }
+  }
+
+  const loadDocuments = useCallback(async () => {
+    try {
+      const result = await requestApi(supabase, "/api/dashboard/documents");
+      setDocuments(result.documents || []);
+    } catch (documentError) {
+      setError(documentError.message);
+    }
+  }, [supabase]);
+
+  async function approveDocument(document) {
+    setBusy(document.id);
+    setError("");
+    try {
+      const result = await requestApi(supabase, "/api/dashboard/documents", {
+        method: "PATCH",
+        body: JSON.stringify({ documentId: document.id, action: "approve" }),
+      });
+      setDocuments((current) => current.map((item) => item.id === document.id ? result.document : item));
+      setNotice(`${document.title} approved for official download.`);
+    } catch (approvalError) {
+      setError(approvalError.message);
+    } finally {
+      setBusy("");
+    }
+  }
+
+  function downloadDocument(document) {
+    if (!document.approved_at) {
+      setError("An admin must approve this document before downloading or printing it.");
+      return;
+    }
+    downloadFile(`${document.title.toLowerCase().replace(/[^a-z0-9]+/g, "-")}.csv`, document.content, "text/csv;charset=utf-8");
   }
 
   const bookings = data?.bookings || [];
@@ -339,6 +508,26 @@ export default function StaffDashboard({ supabase, user, expectedRole, onHome })
   const canRegisterStudents = isAdmin || Boolean(data?.roles?.includes("secretary"));
   const rooms = data?.rooms || [];
   const roleAllowed = isAdmin || data?.roles?.includes(expectedRole);
+  const dashboardPanels = [
+    { id: "overview", label: "Overview" },
+    { id: "hostels", label: isAdmin ? "Hostels" : "My hostels" },
+    { id: "bookings", label: "Bookings" },
+    ...(canRegisterStudents ? [{ id: "students", label: "Students" }] : []),
+    ...((isAdmin || canRegisterStudents) ? [{ id: "receipts", label: "Receipts" }] : []),
+    { id: "reports", label: "Reports" },
+    ...(isAdmin ? [{ id: "staff", label: "Staff access" }] : []),
+  ];
+  const visibleHostels = hostels.slice(hostelPage * 4, hostelPage * 4 + 4);
+
+  function visibleRooms(hostelId) {
+    const hostelRooms = rooms.filter((room) => room.hostel_id === hostelId);
+    const page = roomPages[hostelId] || 0;
+    return {
+      rooms: hostelRooms.slice(page * 4, page * 4 + 4),
+      page,
+      count: hostelRooms.length,
+    };
+  }
 
   useEffect(() => {
     if (!studentForm.hostelId) {
@@ -346,6 +535,10 @@ export default function StaffDashboard({ supabase, user, expectedRole, onHome })
       if (availableHostel) setStudentForm((current) => ({ ...current, hostelId: availableHostel.id }));
     }
   }, [data?.hostels, studentForm.hostelId]);
+
+  useEffect(() => {
+    if (activePanel === "reports" && data) void loadDocuments();
+  }, [activePanel, data, loadDocuments]);
 
   return (
     <main className="mx-auto min-h-[calc(100vh-68px)] max-w-7xl px-4 py-6 sm:px-6">
@@ -360,6 +553,7 @@ export default function StaffDashboard({ supabase, user, expectedRole, onHome })
 
       {error && <p role="alert" className="mb-4 rounded-lg bg-rose-50 p-3 text-sm text-rose-800">{error}</p>}
       {notice && <p role="status" className="mb-4 rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">{notice}</p>}
+      {data?.staffIdentity?.code && <p className="mb-4 rounded-lg border border-blue-100 bg-blue-50 px-4 py-3 text-xs text-blue-900">Staff identity code: <strong className="font-mono">{data.staffIdentity.code}</strong> · renews {new Date(data.staffIdentity.expiresAt).toLocaleDateString()}</p>}
       {loading ? <p className="rounded-xl bg-white p-8 text-center text-sm text-slate-500">Loading staff dashboard…</p> : !data ? null : !roleAllowed ? (
         <section className="rounded-xl border border-rose-200 bg-white p-8 text-center shadow-card">
           <h2 className="text-lg font-bold text-navy">This dashboard is not assigned to your account</h2>
@@ -368,21 +562,31 @@ export default function StaffDashboard({ supabase, user, expectedRole, onHome })
         </section>
       ) : (
         <>
-          <section aria-label="Dashboard summary" className="mb-6 grid grid-cols-2 gap-3 lg:grid-cols-6">
+          <nav aria-label="Dashboard panels" className="mb-5 flex gap-2 overflow-x-auto border-b border-slate-200 pb-2">
+            {dashboardPanels.map((panel) => <button key={panel.id} type="button" aria-current={activePanel === panel.id ? "page" : undefined} onClick={() => setActivePanel(panel.id)} className={`shrink-0 rounded-lg px-4 py-2 text-xs font-semibold ${activePanel === panel.id ? "bg-navy text-white" : "bg-white text-slate-700 hover:bg-slate-100"}`}>{panel.label}</button>)}
+          </nav>
+          {activePanel === "overview" && <section aria-label="Dashboard summary" className="mb-6 grid grid-cols-2 gap-3 lg:grid-cols-6">
             <Metric label={isAdmin ? "Total hostels" : "Assigned hostels"} value={hostels.length} />
             <Metric label="Bookings" value={bookings.length} />
             <Metric label="Paid bookings" value={bookings.filter((booking) => booking.payment_status === "paid").length} />
             <Metric label="Pending payments" value={bookings.filter((booking) => ["pending", "approved"].includes(booking.status) && booking.payment_status !== "paid").length} />
             <Metric label="Pending approvals" value={bookings.filter((booking) => booking.status === "pending").length} />
             {canRegisterStudents && <Metric label="Student accounts" value={data.students.length} />}
-          </section>
+          </section>}
 
-          <section className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-5 shadow-card">
-            <div><h2 className="text-lg font-bold text-navy">Reports</h2><p className="mt-1 text-xs text-slate-500">Export current student and booking records as a spreadsheet-ready CSV.</p></div>
-            <button type="button" onClick={downloadReport} className="rounded-lg bg-navy px-4 py-3 text-sm font-semibold text-white hover:bg-blue-950">Download report</button>
-          </section>
+          {activePanel === "reports" && <section className="mb-6 rounded-xl border border-slate-200 bg-white p-5 shadow-card">
+            <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="text-lg font-bold text-navy">Reports</h2><p className="mt-1 text-xs text-slate-500">Generate reports from live records. Admin approval is required before official download.</p></div>
+              <button type="button" disabled={documentBusy} onClick={() => { void downloadReport(); }} className="rounded-lg bg-navy px-4 py-3 text-sm font-semibold text-white hover:bg-blue-950 disabled:opacity-50">{documentBusy ? "Preparing…" : "Create report"}</button>
+            </div>
+            <div className="mt-4 divide-y divide-slate-100">{documents.map((document) => <article key={document.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
+              <div><strong className="text-sm">{document.title}</strong><p className="text-xs text-slate-500">{new Date(document.created_at).toLocaleString()} · {document.approved_at ? "Admin approved" : "Awaiting admin approval"}</p></div>
+              <div className="flex gap-2">{isAdmin && !document.approved_at && <button type="button" disabled={Boolean(busy)} onClick={() => { void approveDocument(document); }} className="rounded-md bg-emerald-700 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">Approve</button>}<button type="button" disabled={!document.approved_at} onClick={() => downloadDocument(document)} className="rounded-md border border-slate-300 px-3 py-2 text-xs font-semibold disabled:opacity-40">{document.approved_at ? "Download" : "Pending"}</button></div>
+            </article>)}
+              {!documents.length && <p className="py-4 text-xs text-slate-500">No reports requested yet.</p>}
+            </div>
+          </section>}
 
-          {canRegister && (
+          {canRegister && activePanel === "hostels" && (
             <section className="mb-6 rounded-xl border border-slate-200 bg-white p-5 shadow-card">
               <h2 className="text-lg font-bold text-navy">Register a hostel</h2>
               <p className="mt-1 text-xs text-slate-500">A unique three-digit hostel code is generated automatically. New listings remain unpublished until approved by an admin.</p>
@@ -410,7 +614,7 @@ export default function StaffDashboard({ supabase, user, expectedRole, onHome })
             </section>
           )}
 
-          {canRegisterStudents && (
+          {canRegisterStudents && activePanel === "students" && (
             <section className="mb-6 rounded-xl border border-slate-200 bg-white p-5 shadow-card">
               <h2 className="text-lg font-bold text-navy">Register a student</h2>
               <p className="mt-1 text-xs text-slate-500">The student number is generated by BU Nest. An account invitation is emailed to the student.</p>
@@ -449,8 +653,21 @@ export default function StaffDashboard({ supabase, user, expectedRole, onHome })
             </section>
           )}
 
-          {(isAdmin || canRegisterStudents) && (
+          {(isAdmin || canRegisterStudents) && activePanel === "receipts" && (
             <section className="mb-6 rounded-xl border border-slate-200 bg-white p-5 shadow-card">
+              {isAdmin && <div className="mb-6 border-b border-slate-100 pb-5">
+                <h2 className="text-lg font-bold text-navy">Find and approve official receipts</h2>
+                <p className="mt-1 text-xs text-slate-500">Search by receipt barcode, receipt number, or generated student number (for example BU260000000).</p>
+                <form onSubmit={searchReceipts} className="mt-3 flex flex-wrap gap-2">
+                  <input required minLength={2} maxLength={64} value={receiptSearch} onChange={(event) => setReceiptSearch(event.target.value.toUpperCase())} placeholder="Barcode / receipt / BU student number" className="h-10 min-w-56 flex-1 rounded-md border border-slate-300 px-3 text-xs" />
+                  <button type="submit" disabled={receiptSearchBusy} className="rounded-lg bg-navy px-4 py-2 text-xs font-semibold text-white disabled:opacity-50">{receiptSearchBusy ? "Searching…" : "Search"}</button>
+                </form>
+                {receiptSearchError && <p role="alert" className="mt-2 text-xs text-rose-700">{receiptSearchError}</p>}
+                {receiptResults.map((receipt) => <article key={receipt.id} className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-lg bg-slate-50 p-3">
+                  <div><strong className="text-xs">{receipt.receipt_number} · {receipt.barcode_value}</strong><p className="mt-1 text-xs text-slate-600">{receipt.student_name} ({receipt.student_number}) · {receipt.hostel_name} · UGX {Number(receipt.amount_ugx).toLocaleString("en-UG")}</p><p className="text-[10px] text-slate-500">{receipt.approved_at ? "Approved for official download" : "Awaiting admin approval"}</p></div>
+                  <div className="flex gap-2">{!receipt.approved_at && <button type="button" disabled={Boolean(busy)} onClick={() => { void approveReceipt(receipt); }} className="rounded-md bg-emerald-700 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">{busy === receipt.id ? "Approving…" : "Approve"}</button>}<button type="button" disabled={!receipt.approved_at} onClick={() => downloadReceipt(receipt)} className="rounded-md border border-slate-300 px-3 py-2 text-xs font-semibold disabled:opacity-40">Download</button></div>
+                </article>)}
+              </div>}
               <h2 className="text-lg font-bold text-navy">Issue payment receipt</h2>
               <p className="mt-1 text-xs text-slate-500">Enter the amount, student&apos;s registered name, and BU Nest number. Other receipt details are filled from their account and booking.</p>
               <form onSubmit={issueReceipt} className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -458,7 +675,7 @@ export default function StaffDashboard({ supabase, user, expectedRole, onHome })
                   <input required maxLength={120} value={receiptForm.studentName} onChange={(event) => setReceiptForm({ ...receiptForm, studentName: event.target.value })} className="mt-1 h-10 w-full rounded-md border border-slate-300 px-3 text-sm font-normal" />
                 </label>
                 <label className="text-xs font-semibold">BU Nest number
-                  <input required pattern="BU[0-9]{9}" placeholder="BU261233333" value={receiptForm.studentNumber} onChange={(event) => setReceiptForm({ ...receiptForm, studentNumber: event.target.value.toUpperCase() })} className="mt-1 h-10 w-full rounded-md border border-slate-300 px-3 text-sm font-normal" />
+                  <input required pattern="BU[0-9]{9}" placeholder="BU260000000" value={receiptForm.studentNumber} onChange={(event) => setReceiptForm({ ...receiptForm, studentNumber: event.target.value.toUpperCase() })} className="mt-1 h-10 w-full rounded-md border border-slate-300 px-3 text-sm font-normal" />
                 </label>
                 <label className="text-xs font-semibold">Amount received (UGX)
                   <input required type="number" min="1" max="1000000000" step="1" value={receiptForm.amountUgx} onChange={(event) => setReceiptForm({ ...receiptForm, amountUgx: event.target.value })} className="mt-1 h-10 w-full rounded-md border border-slate-300 px-3 text-sm font-normal" />
@@ -467,14 +684,14 @@ export default function StaffDashboard({ supabase, user, expectedRole, onHome })
               </form>
               {lastReceipt && (
                 <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg bg-slate-50 p-4">
-                  <div><strong className="text-sm text-slate-800">{lastReceipt.receipt_number}</strong><p className="mt-1 text-xs text-slate-600">{lastReceipt.student_name} · UGX {Number(lastReceipt.amount_ugx).toLocaleString("en-UG")} · {lastReceipt.emailSent ? "Email sent" : "Email not sent"}</p></div>
-                  <button type="button" onClick={() => downloadReceipt(lastReceipt)} className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100">Download receipt</button>
+                  <div><strong className="text-sm text-slate-800">{lastReceipt.receipt_number}</strong><p className="mt-1 text-xs text-slate-600">{lastReceipt.student_name} · UGX {Number(lastReceipt.amount_ugx).toLocaleString("en-UG")} · {lastReceipt.emailSent ? "Email sent" : "Email not sent"}</p><p className="mt-1 font-mono text-[10px] text-slate-500">{lastReceipt.barcode_value}</p></div>
+                  <div className="flex gap-2">{isAdmin && !lastReceipt.approved_at && <button type="button" onClick={() => { void approveReceipt(lastReceipt); }} className="rounded-lg bg-emerald-700 px-3 py-2 text-xs font-semibold text-white">Admin approve</button>}<button type="button" disabled={!lastReceipt.approved_at} onClick={() => downloadReceipt(lastReceipt)} className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-40">{lastReceipt.approved_at ? "Download receipt" : "Awaiting admin approval"}</button></div>
                 </div>
               )}
             </section>
           )}
 
-          {!isAdmin && canRegisterStudents && (
+          {!isAdmin && canRegisterStudents && activePanel === "students" && (
             <section className="mb-6 rounded-xl border border-slate-200 bg-white p-5 shadow-card">
               <h2 className="text-lg font-bold text-navy">Students at your hostels</h2>
               <div className="mt-3 overflow-x-auto">
@@ -497,29 +714,34 @@ export default function StaffDashboard({ supabase, user, expectedRole, onHome })
             </section>
           )}
 
-          <section className="mb-6 rounded-xl border border-slate-200 bg-white p-5 shadow-card">
+          {activePanel === "hostels" && <section className="mb-6 rounded-xl border border-slate-200 bg-white p-5 shadow-card">
             <div className="mb-4 flex flex-wrap items-end justify-between gap-2">
               <div><h2 className="text-lg font-bold text-navy">{isAdmin ? "Hostel listings and controls" : "Your hostels"}</h2><p className="text-xs text-slate-500">{isAdmin ? "Review listings and manage their public photos." : "Room inventory and listing details."}</p></div>
               {isAdmin && <span className="text-xs text-slate-500">{rooms.length} rooms</span>}
             </div>
             <div className="grid gap-3 md:grid-cols-2">
-              {hostels.map((hostel) => (
+              {visibleHostels.map((hostel) => (
                 <article key={hostel.id} className="rounded-lg border border-slate-200 p-4">
                   <div className="flex items-start justify-between gap-3">
                     <div><h3 className="font-bold text-slate-900">{hostel.name}</h3><p className="mt-1 text-xs text-slate-500">{hostel.landmark} · Code {hostel.code}</p></div>
-                    <span className={`rounded-full px-2.5 py-1 text-[10px] font-semibold ${hostel.is_verified ? "bg-emerald-50 text-emerald-800" : "bg-amber-50 text-amber-800"}`}>{hostel.is_verified ? "Published" : "Pending review"}</span>
+                    <span className={`rounded-full px-2.5 py-1 text-[10px] font-semibold ${hostel.is_archived ? "bg-slate-200 text-slate-700" : hostel.is_verified ? "bg-emerald-50 text-emerald-800" : "bg-amber-50 text-amber-800"}`}>{hostel.is_archived ? "Archived" : hostel.is_verified ? "Published" : "Pending review"}</span>
                   </div>
                   {isAdmin && (
                     <div className="mt-3 flex flex-wrap items-center gap-3">
+                      <label className="min-w-52 flex-1 text-xs font-semibold text-slate-600">Hostel name<input value={hostelNameDrafts[hostel.id] ?? hostel.name} maxLength={120} disabled={hostel.is_archived || Boolean(busy)} onChange={(event) => setHostelNameDrafts((current) => ({ ...current, [hostel.id]: event.target.value }))} className="mt-1 h-9 w-full rounded-md border border-slate-300 px-2 text-sm font-normal" /></label>
+                      <button type="button" disabled={Boolean(busy) || hostel.is_archived} onClick={() => { void saveHostelName(hostel); }} className="rounded-md border border-slate-300 px-3 py-2 text-xs font-semibold disabled:opacity-40">Save name</button>
                       <label className="text-xs font-semibold text-slate-600">Change hostel image<input type="file" accept="image/jpeg,image/png,image/webp" disabled={Boolean(busy)} onChange={(event) => { void uploadImage(event.target.files?.[0], "hostels", hostel.id); event.target.value = ""; }} className="mt-1 block max-w-full text-xs" /></label>
-                      <button type="button" disabled={busy === hostel.id} onClick={() => { void verifyHostel(hostel); }} className="rounded-md border border-slate-300 px-3 py-2 text-xs font-semibold hover:bg-slate-50">{hostel.is_verified ? "Unpublish" : "Approve & publish"}</button>
+                      {!hostel.is_archived && <button type="button" disabled={busy === hostel.id} onClick={() => { void verifyHostel(hostel); }} className="rounded-md border border-slate-300 px-3 py-2 text-xs font-semibold hover:bg-slate-50">{hostel.is_verified ? "Unpublish" : "Approve & publish"}</button>}
+                      {!hostel.is_archived && <button type="button" disabled={Boolean(busy)} onClick={() => { void archiveHostel(hostel); }} className="rounded-md border border-rose-200 px-3 py-2 text-xs font-semibold text-rose-700">Archive</button>}
                     </div>
                   )}
+                  {hostel.is_verified && !hostel.is_archived && <button type="button" disabled={Boolean(busy)} onClick={() => { void issueRatingCode(hostel); }} className="mt-3 rounded-md bg-navy px-3 py-2 text-xs font-semibold text-white">{busy === `rating-code-${hostel.id}` ? "Issuing…" : "Issue one-time rating code"}</button>}
+                  {issuedRatingCode?.hostelId === hostel.id && <p role="status" className="mt-2 rounded-md bg-emerald-50 p-2 text-xs text-emerald-900">Give this code to a checked-in resident; it will be shown only once: <strong className="font-mono">{issuedRatingCode.code}</strong></p>}
                   {isAdmin && (
                     <div className="mt-4 border-t border-slate-100 pt-3">
-                      <h4 className="text-xs font-bold text-slate-700">Room photos</h4>
+                      <h4 className="text-xs font-bold text-slate-700">Room photos · {visibleRooms(hostel.id).count} rooms</h4>
                       <div className="mt-2 grid gap-2 sm:grid-cols-2">
-                        {rooms.filter((room) => room.hostel_id === hostel.id).map((room) => (
+                        {visibleRooms(hostel.id).rooms.map((room) => (
                           <article key={room.id} className="rounded-md bg-slate-50 p-2 text-xs text-slate-700">
                             <strong>Room {room.room_number} · {room.room_type}</strong>
                             <div className="mt-2 grid grid-cols-2 gap-2">
@@ -533,15 +755,17 @@ export default function StaffDashboard({ supabase, user, expectedRole, onHome })
                           </article>
                         ))}
                       </div>
+                      {visibleRooms(hostel.id).count > 4 && <div className="mt-2 flex items-center justify-end gap-2"><span className="text-[10px] text-slate-500">Page {visibleRooms(hostel.id).page + 1} of {Math.ceil(visibleRooms(hostel.id).count / 4)}</span><button type="button" disabled={visibleRooms(hostel.id).page === 0} onClick={() => setRoomPages((current) => ({ ...current, [hostel.id]: Math.max(0, visibleRooms(hostel.id).page - 1) }))} aria-label={`Previous rooms for ${hostel.name}`} className="rounded border border-slate-300 px-2 py-1 text-xs disabled:opacity-40">←</button><button type="button" disabled={(visibleRooms(hostel.id).page + 1) * 4 >= visibleRooms(hostel.id).count} onClick={() => setRoomPages((current) => ({ ...current, [hostel.id]: visibleRooms(hostel.id).page + 1 }))} className="rounded bg-navy px-3 py-1.5 text-[10px] font-semibold text-white disabled:opacity-40">View others →</button></div>}
                     </div>
                   )}
                 </article>
               ))}
               {!hostels.length && <p className="text-sm text-slate-500">No hostels are assigned to this account yet.</p>}
             </div>
-          </section>
+            {hostels.length > 4 && <div className="mt-4 flex items-center justify-end gap-2"><span className="mr-1 text-xs text-slate-500">Page {hostelPage + 1} of {Math.ceil(hostels.length / 4)}</span><button type="button" disabled={hostelPage === 0} onClick={() => setHostelPage((current) => Math.max(0, current - 1))} aria-label="Previous hostels" className="rounded-full border border-slate-300 px-3 py-2 text-sm disabled:opacity-40">←</button><button type="button" disabled={(hostelPage + 1) * 4 >= hostels.length} onClick={() => setHostelPage((current) => current + 1)} className="rounded-full bg-navy px-4 py-2 text-xs font-semibold text-white disabled:opacity-40">View others →</button></div>}
+          </section>}
 
-          {isAdmin && (
+          {isAdmin && activePanel === "staff" && (
             <section className="mb-6 rounded-xl border border-slate-200 bg-white p-5 shadow-card">
               <h2 className="text-lg font-bold text-navy">Landlord and secretary access</h2>
               <form onSubmit={assignStaff} className="mt-3 grid gap-3 sm:grid-cols-4">
@@ -552,28 +776,38 @@ export default function StaffDashboard({ supabase, user, expectedRole, onHome })
                   </select>
                 </label>
                 <label className="text-xs font-semibold">Hostel
-                  <select required value={staffForm.hostelId} onChange={(event) => setStaffForm({ ...staffForm, hostelId: event.target.value })} className="mt-1 h-10 w-full rounded-md border border-slate-300 bg-white px-2 text-sm font-normal">
+                  <select required={staffForm.role !== "admin"} disabled={staffForm.role === "admin"} value={staffForm.hostelId} onChange={(event) => setStaffForm({ ...staffForm, hostelId: event.target.value })} className="mt-1 h-10 w-full rounded-md border border-slate-300 bg-white px-2 text-sm font-normal disabled:bg-slate-100">
                     <option value="">Choose hostel</option>
                     {hostels.map((hostel) => <option key={hostel.id} value={hostel.id}>{hostel.name} · {hostel.code}</option>)}
                   </select>
                 </label>
                 <label className="text-xs font-semibold">Role
-                  <select value={staffForm.role} onChange={(event) => setStaffForm({ ...staffForm, role: event.target.value })} className="mt-1 h-10 w-full rounded-md border border-slate-300 bg-white px-2 text-sm font-normal"><option value="manager">Landlord / manager</option><option value="secretary">Secretary</option></select>
+                  <select value={staffForm.role} onChange={(event) => setStaffForm({ ...staffForm, role: event.target.value })} className="mt-1 h-10 w-full rounded-md border border-slate-300 bg-white px-2 text-sm font-normal"><option value="manager">Landlord</option><option value="secretary">Secretary</option><option value="admin">Administrator</option></select>
                 </label>
+                {staffForm.role === "admin" ? <label className="text-xs font-semibold">Admin position / rank
+                  <select value={staffForm.rankNumber} onChange={(event) => setStaffForm({ ...staffForm, rankNumber: Number(event.target.value) })} className="mt-1 h-10 w-full rounded-md border border-slate-300 bg-white px-2 text-xs font-normal">
+                    {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((rank) => <option key={rank} value={rank}>{rank.toString().padStart(3, "0")} · {rankTitles[rank]}</option>)}
+                  </select>
+                </label> : <span aria-hidden="true" />}
                 <button type="submit" disabled={busy === "assign-staff"} className="self-end rounded-lg bg-navy px-4 py-3 text-sm font-semibold text-white disabled:opacity-50">{busy === "assign-staff" ? "Saving…" : "Grant staff access"}</button>
               </form>
               <div className="mt-4 divide-y divide-slate-100">
-                {(data.staffAssignments || []).map((assignment) => (
-                  <p key={`${assignment.user_id}-${assignment.hostel_id}`} className="py-2 text-xs text-slate-700">
-                    <strong>{assignment.student?.full_name || "Student"}</strong> · {assignment.student?.student_id || "—"} · {assignment.role === "manager" ? "Landlord / manager" : "Secretary"} · {assignment.hostel?.name || "Hostel"}
+                {(data.adminAssignments || []).map((assignment) => (
+                  <p key={`admin-${assignment.user_id}`} className="py-2 text-xs text-slate-700">
+                    <strong>{assignment.student?.full_name || "Administrator"}</strong> · {assignment.identityCode || "Pending identity"} · Administrator · {rankTitles[assignment.rank_number] || "Executive"}
                   </p>
                 ))}
-                {!data.staffAssignments?.length && <p className="py-3 text-xs text-slate-500">No hostel staff assigned yet.</p>}
+                {(data.staffAssignments || []).map((assignment) => (
+                  <p key={`${assignment.user_id}-${assignment.hostel_id}`} className="py-2 text-xs text-slate-700">
+                    <strong>{assignment.student?.full_name || "Student"}</strong> · {assignment.identityCode || "Pending identity"} · {assignment.role === "manager" ? "Landlord" : "Secretary"} · {assignment.hostel?.name || "Hostel"} · {assignment.is_approved ? "Approved" : "Pending"}
+                  </p>
+                ))}
+                {!data.staffAssignments?.length && !data.adminAssignments?.length && <p className="py-3 text-xs text-slate-500">No staff members assigned yet.</p>}
               </div>
             </section>
           )}
 
-          <section className="mb-6 rounded-xl border border-slate-200 bg-white p-5 shadow-card">
+          {activePanel === "bookings" && <section className="mb-6 rounded-xl border border-slate-200 bg-white p-5 shadow-card">
             <div className="mb-4"><h2 className="text-lg font-bold text-navy">{isAdmin ? "All student bookings" : "Student bookings"}</h2><p className="text-xs text-slate-500">Payment is marked as paid only after staff confirms receipt.</p></div>
             <div className="overflow-x-auto">
               <table className="w-full min-w-[760px] border-collapse text-left text-xs">
@@ -599,9 +833,9 @@ export default function StaffDashboard({ supabase, user, expectedRole, onHome })
                 </tbody>
               </table>
             </div>
-          </section>
+          </section>}
 
-          {isAdmin && (
+          {isAdmin && activePanel === "students" && (
             <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-card">
               <h2 className="text-lg font-bold text-navy">Student accounts</h2>
               <p className="mb-3 text-xs text-slate-500">Deleting an account permanently removes its associated student data.</p>

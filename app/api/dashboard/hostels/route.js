@@ -68,7 +68,7 @@ export async function POST(request) {
     room_type: category.roomType,
     price_per_semester: category.roomPrice,
     gender_policy: category.genderPolicy,
-    image_url: "/images/hostel%20display.jpeg",
+    image_url: "",
   })));
   const { error: roomsError } = await context.admin.from("rooms").insert(rooms);
   if (roomsError) {
@@ -78,11 +78,25 @@ export async function POST(request) {
     return apiError("The hostel was created, but its rooms could not be registered. Please retry.", 503);
   }
 
+  const { error: chatRoomError } = await context.admin.from("chat_rooms").insert({
+    slug: `hostel-${hostel.id}`,
+    name: `${hostel.name} Chat`,
+    kind: "hostel",
+    hostel_id: hostel.id,
+  });
+  if (chatRoomError) {
+    const { error: cleanupError } = await context.admin.from("hostels").delete().eq("id", hostel.id);
+    if (cleanupError) console.error("BU Nest hostel chat cleanup failed:", cleanupError.message);
+    console.error("BU Nest hostel chat room creation failed:", chatRoomError.message);
+    return apiError("The hostel was created, but its chat room could not be initialized. Please retry.", 503);
+  }
+
   if (!access.isAdmin) {
     const { error: assignmentError } = await context.admin.from("hostel_staff").insert({
       user_id: context.user.id,
       hostel_id: hostel.id,
       role: "manager",
+      is_approved: false,
     });
     if (assignmentError) {
       const { error: cleanupError } = await context.admin.from("hostels").delete().eq("id", hostel.id);

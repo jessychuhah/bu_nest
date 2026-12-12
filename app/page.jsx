@@ -13,74 +13,6 @@ import StudentReceiptsDialog from "./components/student-receipts-dialog";
 import StudentProfileDialog from "./components/student-profile-dialog";
 import { getSupabaseBrowserClient } from "../lib/supabase";
 
-const defaultHostels = [
-  {
-    id: "grace",
-    code: "333",
-    name: "Grace Residence",
-    landmark: "Near Busitema Main Campus",
-    filterLocation: "Near Main Campus",
-    price: 180000,
-    rating: "4.8",
-    imageUrl: "/images/hostel%20display.jpeg",
-    imagePosition: "20% 48%",
-    rooms: [
-      { name: "Single Room", imagePosition: "20% 47%" },
-      { name: "Double Room", imagePosition: "43% 47%" },
-      { name: "Shared Room", imagePosition: "68% 47%" },
-    ],
-    facilities: ["Free Wi-Fi", "24/7 Security", "Spacious Rooms", "Dining Area", "Ample Parking"],
-  },
-  {
-    id: "campus",
-    code: "334",
-    name: "Campus Haven",
-    landmark: "Near Engineering Block",
-    filterLocation: "Engineering Block",
-    price: 300000,
-    rating: "4.6",
-    imageUrl: "/images/hostel%20display.jpeg",
-    imagePosition: "43% 48%",
-    rooms: [
-      { name: "Single Room", imagePosition: "43% 47%" },
-      { name: "Double Room", imagePosition: "68% 47%" },
-    ],
-    facilities: ["Wi-Fi", "Secure", "Spacious", "Laundry"],
-  },
-  {
-    id: "unistay",
-    code: "335",
-    name: "UniStay Hostel",
-    landmark: "Near University Library",
-    filterLocation: "Library",
-    price: 220000,
-    rating: "4.7",
-    imageUrl: "/images/hostel%20display.jpeg",
-    imagePosition: "68% 48%",
-    rooms: [
-      { name: "Single Room", imagePosition: "20% 47%" },
-      { name: "Shared Room", imagePosition: "68% 47%" },
-    ],
-    facilities: ["Wi-Fi", "Secure", "Modern", "Study Lounge"],
-  },
-  {
-    id: "comfort",
-    code: "336",
-    name: "Student Comfort Hostel",
-    landmark: "Near Main Gate",
-    filterLocation: "Main Gate",
-    price: 200000,
-    rating: "4.5",
-    imageUrl: "/images/hostel%20display.jpeg",
-    imagePosition: "88% 48%",
-    rooms: [
-      { name: "Double Room", imagePosition: "43% 47%" },
-      { name: "Shared Room", imagePosition: "68% 47%" },
-    ],
-    facilities: ["Wi-Fi", "Secure", "Affordable", "Common Room"],
-  },
-];
-
 const benefits = [
   { icon: "🛡", title: "Trusted Hostels", detail: "Verified & safe" },
   { icon: "⚡", title: "Easy Booking", detail: "In a few steps" },
@@ -103,9 +35,9 @@ function Brand({ onClick, compact = false }) {
 function HostelCard({ hostel, onDetails }) {
   return (
     <article className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-card transition hover:-translate-y-0.5 hover:shadow-lg">
-      <div role="img" aria-label={`${hostel.name} exterior`} className="relative h-36 bg-cover" style={{ backgroundImage: `url('${hostel.imageUrl}')`, backgroundPosition: hostel.imagePosition }}>
+      <div role="img" aria-label={`${hostel.name} exterior`} className="relative h-36 bg-slate-100 bg-cover" style={{ backgroundImage: hostel.imageUrl ? `url('${hostel.imageUrl}')` : undefined, backgroundPosition: hostel.imagePosition }}>
         <span className="absolute left-2 top-2 rounded-full bg-emerald-500 px-2.5 py-1 text-[10px] font-semibold text-white">● Available</span>
-        <span className="absolute right-2 top-2 rounded-full bg-navy/90 px-2.5 py-1 text-[10px] font-bold text-white"><span className="text-gold">★</span> {hostel.rating}</span>
+        <span className="absolute right-2 top-2 rounded-full bg-navy/90 px-2.5 py-1 text-[10px] font-bold text-white"><span className="text-gold">★</span> {hostel.ratingCount ? hostel.rating.toFixed(1) : "No ratings"}{hostel.ratingCount ? ` · ${hostel.ratingCount}` : ""}</span>
       </div>
       <div className="p-3">
         <div className="flex items-start justify-between gap-2">
@@ -113,6 +45,7 @@ function HostelCard({ hostel, onDetails }) {
           <span className="shrink-0 rounded bg-amber-50 px-1.5 py-0.5 text-[9px] font-semibold text-amber-800">✓ Verified</span>
         </div>
         <p className="mt-1 text-xs text-slate-600">⌖ {hostel.landmark}</p>
+        <p className="mt-1 text-[10px] text-slate-500">{hostel.residentCount || 0} approved resident students</p>
         <div className="mt-3 flex flex-wrap gap-x-2.5 gap-y-1 border-b border-slate-100 pb-2 text-[10px] text-slate-600">{hostel.facilities.slice(0, 3).map((facility) => <span key={facility}>⌁ {facility}</span>)}</div>
         <div className="flex items-end justify-between gap-2 pt-2.5">
           <button type="button" onClick={() => onDetails(hostel)} className="rounded-md bg-navy px-3 py-2 text-center text-[11px] font-semibold text-white transition hover:bg-blue-950">View details <span className="text-gold">→</span></button>
@@ -184,7 +117,8 @@ function SiteHeader({ screen, setScreen, onAuth, user, profile, onLogout, hasAss
 export default function HomePage() {
   const supabase = useMemo(() => getSupabaseBrowserClient(), []);
   const [screen, setScreen] = useState("home");
-  const [hostels, setHostels] = useState(defaultHostels);
+  const [hostels, setHostels] = useState([]);
+  const [hostelPage, setHostelPage] = useState(0);
   const [nameQuery, setNameQuery] = useState("");
   const [location, setLocation] = useState("");
   const [roomType, setRoomType] = useState("");
@@ -209,44 +143,81 @@ export default function HomePage() {
     return () => window.clearInterval(reminder);
   }, [user, authMode]);
 
-  useEffect(() => {
-    if (!supabase) return undefined;
-    let active = true;
-
-    async function loadHostels() {
-      const { data, error } = await supabase
-        .from("hostels")
-        .select("id, code, name, landmark, rating, image_url, image_position, facilities, rooms(id, room_number, room_type, price_per_semester, image_url, image_position, is_active)")
-        .eq("is_verified", true)
-        .order("name");
-      if (!active) return;
-      if (error) {
-        setAppError(`Couldn't load live hostel listings: ${error.message}`);
-        return;
-      }
-
-      const liveHostels = (data || []).map((hostel) => {
-        const rooms = (hostel.rooms || []).filter((room) => room.is_active);
-        const prices = rooms.map((room) => room.price_per_semester);
-        return {
-          ...hostel,
-          filterLocation: hostel.landmark,
-          imageUrl: hostel.image_url,
-          imagePosition: hostel.image_position,
-          price: prices.length ? Math.min(...prices) : 0,
-          rooms: [...new Set(rooms.map((room) => room.room_type))].map((name) => ({
-            name,
-            imagePosition: rooms.find((room) => room.room_type === name)?.image_position || "50% 48%",
-          })),
-          facilities: hostel.facilities?.length ? hostel.facilities : ["Secure accommodation"],
-        };
-      });
-      setHostels(liveHostels);
+  const loadHostels = useCallback(async () => {
+    if (!supabase) {
+      setHostels([]);
+      return;
     }
 
-    void loadHostels();
-    return () => { active = false; };
+    const [
+      { data, error },
+      { data: ratingSummaries, error: ratingsError },
+      { data: residentCounts, error: residentsError },
+    ] = await Promise.all([
+      supabase
+        .from("hostels")
+        .select("id, code, name, landmark, image_url, image_position, description, contact_phone, facilities, is_verified, is_archived, rooms(id, room_number, room_type, price_per_semester, image_url, image_url_secondary, image_position, is_active)")
+        .eq("is_verified", true)
+        .eq("is_archived", false)
+        .order("name"),
+      supabase.from("public_hostel_rating_summary")
+        .select("hostel_id, rating_count, average_rating"),
+      supabase.from("public_hostel_resident_counts").select("hostel_id, resident_count"),
+    ]);
+
+    if (error) {
+      setHostels([]);
+      setAppError(`Couldn't load live hostel listings: ${error.message}`);
+      return;
+    }
+    if (ratingsError || residentsError) {
+      setHostels([]);
+      setAppError(`Couldn't load live hostel information: ${ratingsError?.message || residentsError?.message}`);
+      return;
+    }
+
+    const summaryByHostel = Object.fromEntries((ratingSummaries || []).map((summary) => [summary.hostel_id, summary]));
+    const residentCountByHostel = Object.fromEntries((residentCounts || []).map((summary) => [summary.hostel_id, summary.resident_count]));
+    const liveHostels = (data || []).map((hostel) => {
+      const rooms = (hostel.rooms || []).filter((room) => room.is_active);
+      const prices = rooms.map((room) => room.price_per_semester);
+      const summary = summaryByHostel[hostel.id];
+      return {
+        ...hostel,
+        filterLocation: hostel.landmark,
+        imageUrl: hostel.image_url,
+        imagePosition: hostel.image_position,
+        price: prices.length ? Math.min(...prices) : 0,
+        rating: Number(summary?.average_rating || 0),
+        ratingCount: Number(summary?.rating_count || 0),
+        residentCount: Number(residentCountByHostel[hostel.id] || 0),
+        rooms: rooms.map((room) => ({
+          ...room,
+          name: room.room_type,
+          imagePosition: room.image_position,
+        })),
+        facilities: hostel.facilities || [],
+      };
+    });
+    setHostels(liveHostels);
+    setAppError("");
   }, [supabase]);
+
+  useEffect(() => {
+    let active = true;
+    const refresh = async () => {
+      if (!active) return;
+      await loadHostels();
+    };
+    void refresh();
+    return () => { active = false; };
+  }, [loadHostels]);
+
+  useEffect(() => {
+    if (screen !== "details" || !selectedHostel) return;
+    const refreshedHostel = hostels.find((hostel) => hostel.id === selectedHostel.id);
+    if (refreshedHostel && refreshedHostel !== selectedHostel) setSelectedHostel(refreshedHostel);
+  }, [hostels, screen, selectedHostel]);
 
   const matchingHostels = useMemo(() => {
     const query = nameQuery.trim().toLowerCase();
@@ -257,13 +228,18 @@ export default function HomePage() {
       return matchesName && matchesLocation && matchesRoom;
     });
   }, [hostels, nameQuery, location, roomType]);
+  const visibleMatchingHostels = matchingHostels.slice(hostelPage * 4, hostelPage * 4 + 4);
+
+  useEffect(() => {
+    setHostelPage(0);
+  }, [nameQuery, location, roomType]);
 
   const loadAccountData = useCallback(async (authUser) => {
     if (!supabase || !authUser) return;
     setAppError("");
     const [{ data: student, error: profileError }, { data: bookings, error: bookingError }] = await Promise.all([
       supabase.from("student_profiles")
-        .select("id, student_id, full_name, username, bio, room_number, hostel_id, admission_year, gender, avatar_url, is_online_visible")
+        .select("id, student_id, full_name, username, bio, room_number, hostel_id, admission_year, gender, avatar_url, cover_image_url, is_online_visible")
         .eq("id", authUser.id)
         .maybeSingle(),
       supabase.from("semester_bookings")
@@ -480,7 +456,7 @@ export default function HomePage() {
           onProfileChange={setProfile}
         />
       ) : screen === "details" ? (
-        <HostelDetails hostel={selectedHostel} supabase={supabase} user={user} profile={profile} booking={booking} onBookingChange={setBooking} onAuth={setAuthMode} onOpenChat={openChat} />
+        <HostelDetails hostel={selectedHostel} supabase={supabase} user={user} profile={profile} booking={booking} onBookingChange={setBooking} onAuth={setAuthMode} onOpenChat={openChat} onRatingsChange={loadHostels} />
       ) : screen === "explore" ? (
         <main className="mx-auto min-h-[calc(100vh-68px)] max-w-[1440px] px-[3%] py-5">
           <div className="mx-auto max-w-5xl"><SearchFilters nameQuery={nameQuery} setNameQuery={setNameQuery} location={location} setLocation={setLocation} roomType={roomType} setRoomType={setRoomType} onSearch={searchHostels} /></div>
@@ -489,25 +465,30 @@ export default function HomePage() {
           </section>
           <section id="hostels">
             <div className="mb-4 flex flex-wrap items-end justify-between gap-3"><div><h1 className="border-l-4 border-gold pl-3 text-2xl font-bold text-slate-900">Available hostels</h1><p className="ml-4 mt-1 text-xs italic text-slate-600">Explore verified student accommodation</p></div><span className="rounded-full bg-amber-50 px-3 py-1 text-xs font-semibold text-slate-700">{matchingHostels.length} {matchingHostels.length === 1 ? "hostel" : "hostels"}</span></div>
-            {matchingHostels.length ? <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">{matchingHostels.map((hostel) => <HostelCard key={hostel.id} hostel={hostel} onDetails={openDetails} />)}</div> : <div className="rounded-xl border border-dashed border-slate-300 bg-white px-6 py-12 text-center"><p className="font-semibold text-slate-800">No hostels match those filters.</p><p className="mt-1 text-sm text-slate-500">Try another name, location or room type.</p><button type="button" onClick={() => { setNameQuery(""); setLocation(""); setRoomType(""); }} className="mt-4 rounded-lg bg-navy px-4 py-2 text-sm font-semibold text-white">Clear filters</button></div>}
+            {visibleMatchingHostels.length ? <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">{visibleMatchingHostels.map((hostel) => <HostelCard key={hostel.id} hostel={hostel} onDetails={openDetails} />)}</div> : <div className="rounded-xl border border-dashed border-slate-300 bg-white px-6 py-12 text-center"><p className="font-semibold text-slate-800">{hostels.length ? "No hostels match those filters." : "No verified hostels are currently listed."}</p><p className="mt-1 text-sm text-slate-500">{hostels.length ? "Try another name, location or room type." : "New hostels will appear after an administrator approves their details."}</p>{hostels.length > 0 && <button type="button" onClick={() => { setNameQuery(""); setLocation(""); setRoomType(""); }} className="mt-4 rounded-lg bg-navy px-4 py-2 text-sm font-semibold text-white">Clear filters</button>}</div>}
+            {matchingHostels.length > 4 && <div className="mt-4 flex items-center justify-end gap-2">
+              <span className="mr-2 text-xs text-slate-500">Page {hostelPage + 1} of {Math.ceil(matchingHostels.length / 4)}</span>
+              <button type="button" disabled={hostelPage === 0} onClick={() => setHostelPage((current) => Math.max(0, current - 1))} aria-label="Previous hostels" className="rounded-full border border-slate-300 px-3 py-2 text-sm disabled:opacity-40">←</button>
+              <button type="button" disabled={(hostelPage + 1) * 4 >= matchingHostels.length} onClick={() => setHostelPage((current) => current + 1)} aria-label="View other hostels" className="rounded-full bg-navy px-4 py-2 text-xs font-semibold text-white disabled:opacity-40">View others →</button>
+            </div>}
           </section>
           <section className="mt-6 flex flex-wrap items-center justify-between gap-4 overflow-hidden rounded-xl bg-navy px-5 py-4 text-white">
             <div className="flex items-center gap-2"><span className="text-3xl text-gold">🎓</span><p><strong className="block text-xs">A better stay</strong><small className="text-[10px]">for a brighter future</small></p></div>
             <div className="hidden items-center gap-2 sm:flex"><span className="text-3xl text-gold">▦</span><p><strong className="block text-xs">Multiple hostels</strong><small className="text-[10px]">one platform</small></p></div>
-            <div className="hidden items-center gap-2 md:flex"><span className="text-3xl text-gold">👥</span><p><strong className="block text-xs">Join thousands</strong><small className="text-[10px]">of happy students</small></p></div>
+            <div className="hidden items-center gap-2 md:flex"><span className="text-3xl text-gold">✓</span><p><strong className="block text-xs">{hostels.length} verified hostels</strong><small className="text-[10px]">published by administrators</small></p></div>
             <button type="button" onClick={() => { setNameQuery(""); setLocation(""); setRoomType(""); }} className="rounded-full bg-gold px-5 py-3 text-xs font-bold text-navy">Start exploring today! →</button>
           </section>
         </main>
       ) : (
         <main>
-          <section className="relative bg-cover bg-center" style={{ backgroundImage: "linear-gradient(90deg, rgba(7,21,46,.94), rgba(11,35,68,.76), rgba(11,35,68,.32)), url('/images/hostel%20display.jpeg')" }}>
+          <section className="relative bg-cover bg-center" style={{ backgroundImage: "linear-gradient(90deg, rgba(7,21,46,.94), rgba(11,35,68,.76), rgba(11,35,68,.32)), url('/images/home-apartments.jpg')" }}>
             <div className="mx-auto flex min-h-[350px] max-w-[1440px] items-center px-[5%] py-10 md:min-h-[380px]">
               <div className="max-w-2xl text-white"><p className="mb-3 text-xs font-bold uppercase tracking-[.2em] text-gold">Find your place at Busitema</p><h1 className="text-4xl font-extrabold leading-[1.08] tracking-tight sm:text-5xl">Your perfect hostel<br />is just a <span className="text-gold">click away!</span></h1><p className="mt-4 max-w-lg text-sm leading-relaxed text-slate-100 sm:text-base">Discover, compare and book student hostels around Busitema University and beyond.</p><button type="button" onClick={() => setScreen("explore")} className="mt-6 inline-flex items-center gap-4 rounded-full bg-gold px-6 py-3 text-sm font-bold text-navy transition hover:bg-amber-300">Explore hostels <span aria-hidden="true">→</span></button></div>
             </div>
             <div className="mx-auto w-[92%] max-w-5xl pb-4 md:absolute md:-bottom-7 md:left-1/2 md:-translate-x-1/2"><SearchFilters nameQuery={nameQuery} setNameQuery={setNameQuery} location={location} setLocation={setLocation} roomType={roomType} setRoomType={setRoomType} onSearch={searchHostels} /></div>
           </section>
           <section aria-label="BU Nest benefits" className="mx-auto mt-4 grid max-w-[1440px] grid-cols-2 gap-y-4 bg-white px-[4%] py-5 md:mt-10 md:grid-cols-4 md:gap-0">{benefits.map((benefit, index) => <div key={benefit.title} className={`flex items-center justify-center gap-3 ${index > 0 ? "md:border-l md:border-slate-300" : ""}`}><span className="text-2xl">{benefit.icon}</span><p><strong className="block text-xs">{benefit.title}</strong><small className="text-[10px] text-slate-500">{benefit.detail}</small></p></div>)}</section>
-          <section className="mx-auto max-w-[1440px] px-[4%] py-6"><div className="mb-4 flex items-end justify-between"><div><h2 className="border-l-4 border-gold pl-3 text-2xl font-bold text-slate-900">Available hostels</h2><p className="ml-4 mt-1 text-xs italic text-slate-600">Explore a wide range of quality hostels</p></div><button type="button" onClick={() => setScreen("explore")} className="rounded-full bg-gold px-4 py-2 text-xs font-bold text-navy">View all hostels →</button></div><div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">{hostels.map((hostel) => <HostelCard key={hostel.id} hostel={hostel} onDetails={openDetails} />)}</div></section>
+          <section className="mx-auto max-w-[1440px] px-[4%] py-6"><div className="mb-4 flex items-end justify-between"><div><h2 className="border-l-4 border-gold pl-3 text-2xl font-bold text-slate-900">Available hostels</h2><p className="ml-4 mt-1 text-xs italic text-slate-600">Verified listings from hostel administrators</p></div><button type="button" onClick={() => setScreen("explore")} className="rounded-full bg-gold px-4 py-2 text-xs font-bold text-navy">Explore hostels →</button></div>{hostels.length ? <><div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">{hostels.slice(hostelPage * 4, hostelPage * 4 + 4).map((hostel) => <HostelCard key={hostel.id} hostel={hostel} onDetails={openDetails} />)}</div>{hostels.length > 4 && <div className="mt-4 flex items-center justify-end gap-2"><span className="mr-2 text-xs text-slate-500">Page {hostelPage + 1} of {Math.ceil(hostels.length / 4)}</span><button type="button" disabled={hostelPage === 0} onClick={() => setHostelPage((current) => Math.max(0, current - 1))} aria-label="Previous hostels" className="rounded-full border border-slate-300 px-3 py-2 text-sm disabled:opacity-40">←</button><button type="button" disabled={(hostelPage + 1) * 4 >= hostels.length} onClick={() => setHostelPage((current) => current + 1)} aria-label="View other hostels" className="rounded-full bg-navy px-4 py-2 text-xs font-semibold text-white disabled:opacity-40">View others →</button></div>}</> : <p className="rounded-xl border border-dashed border-slate-300 p-8 text-center text-sm text-slate-500">No approved hostel listings yet.</p>}</section>
           <section className="flex flex-wrap items-center justify-between gap-4 bg-navy px-[4%] py-4 text-white"><span>🎓 &nbsp; A better stay for a brighter future</span><span>▦ &nbsp; Multiple hostels, one platform</span><span>👥 &nbsp; Student focused</span><button type="button" onClick={() => setScreen("explore")} className="rounded-full bg-gold px-5 py-3 text-sm font-bold text-navy">Start exploring today! →</button></section>
         </main>
       )}

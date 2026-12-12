@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { apiError, getRequestContext, getStaffAccess } from "../../../lib/server-auth";
+import { formatStaffIdentityCode } from "../../../lib/staff-identity";
 
 const noStore = { "Cache-Control": "no-store" };
 
@@ -32,7 +33,7 @@ export async function GET(request) {
 
   let hostelsQuery = context.admin
     .from("hostels")
-    .select("id, name, code, landmark, rating, image_url, image_position, description, contact_phone, facilities, is_verified")
+    .select("id, name, code, landmark, image_url, image_position, description, contact_phone, facilities, is_verified, is_archived")
     .order("name");
   if (hostelIds) hostelsQuery = hostelsQuery.in("id", hostelIds);
 
@@ -116,19 +117,81 @@ export async function GET(request) {
   }).filter((booking) => isAdmin || (booking.room && hostelIds.includes(booking.room.hostel_id)));
 
   let staffAssignments = [];
+  let adminAssignments = [];
+  let identityByUser = new Map();
   if (isAdmin) {
+    const adminRowsResult = await fetchAllRows(() => context.admin.from("admin_users")
+      .select("user_id, rank_number, assigned_at").order("assigned_at"));
+    if (adminRowsResult.error) {
+      console.error("BU Nest admin identity list failed:", adminRowsResult.error.message);
+      return apiError("Couldn't load administrator assignments.", 503);
+    }
     const assignmentsResult = await fetchAllRows(() => context.admin.from("hostel_staff")
-      .select("user_id, hostel_id, role").order("role"));
+      .select("user_id, hostel_id, role, supervisor_user_id, is_approved, assigned_at").order("role"));
     if (assignmentsResult.error) {
       console.error("BU Nest admin staff list failed:", assignmentsResult.error.message);
       return apiError("Couldn't load hostel staff.", 503);
     }
+    const allStaffIds = [...new Set([
+      ...(adminRowsResult.data || []).map((assignment) => assignment.user_id),
+      ...(assignmentsResult.data || []).map((assignment) => assignment.user_id),
+    ])];
+    if (allStaffIds.length) {
+      const identityRows = await fetchAllRows(() => context.admin.from("staff_identity_people")
+        .select("user_id, person_number, service_started_at")
+        .in("user_id", allStaffIds));
+      if (identityRows.error) {
+        console.error("BU Nest admin staff identity list failed:", identityRows.error.message);
+        return apiError("Couldn't load staff identity codes.", 503);
+      }
+      identityByUser = new Map((identityRows.data || []).map((row) => [row.user_id, row]));
+    }
+    adminAssignments = (adminRowsResult.data || []).map((assignment) => {
+      const identity = identityByUser.get(assignment.user_id);
+      return {
+        ...assignment,
+        student: studentById.get(assignment.user_id) || null,
+        identityCode: formatStaffIdentityCode({
+          personNumber: identity?.person_number,
+          role: "admin",
+          startedAt: identity?.service_started_at,
+          status: "approved",
+          suffix: assignment.rank_number,
+        }),
+      };
+    });
     staffAssignments = (assignmentsResult.data || []).map((assignment) => ({
       ...assignment,
       student: studentById.get(assignment.user_id) || null,
       hostel: hostelById.get(assignment.hostel_id) || null,
+      identityCode: formatStaffIdentityCode({
+        personNumber: identityByUser.get(assignment.user_id)?.person_number,
+        role: assignment.role,
+        startedAt: identityByUser.get(assignment.user_id)?.service_started_at,
+        status: assignment.is_approved ? "approved" : "pending",
+        suffix: assignment.role === "manager"
+          ? hostelById.get(assignment.hostel_id)?.code
+          : adminRowsResult.data?.find((admin) => admin.user_id === assignment.supervisor_user_id)?.rank_number
+            || hostelById.get(assignment.hostel_id)?.code,
+      }),
     }));
   }
+
+  const identityRole = isAdmin ? "admin" : roles.includes("manager") ? "manager" : "secretary";
+  const identitySuffix = isAdmin
+    ? access.adminAssignment.rank_number
+    : hostelById.get(access.assignments[0]?.hostel_id)?.code;
+  const staffIdentity = access.identity ? {
+    code: formatStaffIdentityCode({
+      personNumber: access.identity.person_number,
+      role: identityRole,
+      startedAt: access.identity.service_started_at,
+      status: "approved",
+      suffix: identitySuffix,
+    }),
+    expiresAt: access.identity.code_expires_at,
+    rankNumber: access.adminAssignment?.rank_number || null,
+  } : null;
 
   return NextResponse.json({
     role,
@@ -139,5 +202,7 @@ export async function GET(request) {
     bookings: visibleBookings,
     students: isAdmin || roles.includes("secretary") ? studentsResult.data || [] : [],
     staffAssignments,
+    adminAssignments,
+    staffIdentity,
   }, { headers: noStore });
 }

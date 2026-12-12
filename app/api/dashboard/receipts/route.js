@@ -14,6 +14,59 @@ function escapeHtml(value) {
   })[character]);
 }
 
+export async function GET(request) {
+  const context = await getRequestContext(request);
+  if (context.error) return context.error;
+  const access = await getStaffAccess(context.admin, context.user.id);
+  if (access.error) return access.error;
+  if (!access.isAdmin) return apiError("Only admins can search all payment receipts.", 403);
+
+  const search = new URL(request.url).searchParams.get("q")?.trim() || "";
+  if (search.length < 2 || search.length > 64 || !/^[a-z0-9-]+$/i.test(search)) {
+    return apiError("Enter a barcode, receipt number, or BU Nest student number.", 400);
+  }
+  const { data: receipts, error } = await context.admin.from("payment_receipts")
+    .select("id, receipt_number, barcode_value, student_name, student_number, student_email, hostel_name, room_number, semester_code, amount_ugx, payment_method, issued_at, email_sent_at, approved_by, approved_at")
+    .or(`barcode_value.ilike.%${search}%,receipt_number.ilike.%${search}%,student_number.ilike.%${search}%`)
+    .order("issued_at", { ascending: false })
+    .limit(30);
+  if (error) {
+    console.error("BU Nest admin receipt search failed:", error.message);
+    return apiError("Couldn't search payment receipts.", 503);
+  }
+  return NextResponse.json({ receipts: receipts || [] }, { headers: noStore });
+}
+
+export async function PATCH(request) {
+  const context = await getRequestContext(request);
+  if (context.error) return context.error;
+  const access = await getStaffAccess(context.admin, context.user.id);
+  if (access.error) return access.error;
+  if (!access.isAdmin) return apiError("Only admins can approve official receipts.", 403);
+
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return apiError("Choose a receipt to approve.", 400);
+  }
+  const receiptId = typeof body?.receiptId === "string" ? body.receiptId : "";
+  if (body?.action !== "approve" || !/^[0-9a-f-]{36}$/i.test(receiptId)) {
+    return apiError("Choose a valid receipt to approve.", 400);
+  }
+  const { data: receipt, error } = await context.admin.from("payment_receipts")
+    .update({ approved_by: context.user.id, approved_at: new Date().toISOString() })
+    .eq("id", receiptId)
+    .select("id, receipt_number, barcode_value, approved_by, approved_at")
+    .maybeSingle();
+  if (error) {
+    console.error("BU Nest receipt approval failed:", error.message);
+    return apiError("Couldn't approve this receipt.", 503);
+  }
+  if (!receipt) return apiError("Receipt not found.", 404);
+  return NextResponse.json({ receipt }, { headers: noStore });
+}
+
 export async function POST(request) {
   const context = await getRequestContext(request);
   if (context.error) return context.error;
@@ -124,8 +177,10 @@ export async function POST(request) {
   } else {
     const receiptHtml = `
       <div style="font-family:Arial,sans-serif;max-width:560px;margin:auto;color:#162a49">
+          <img src="${escapeHtml(new URL("/images/bu-nest-seal.jpg", process.env.NEXT_PUBLIC_SITE_URL || "http://localhost:3000").toString())}" alt="BU Nest official seal" width="120">
         <h1>BU Nest payment receipt</h1>
         <p><strong>Receipt:</strong> ${escapeHtml(receipt.receipt_number)}</p>
+          <p><strong>Barcode:</strong> ${escapeHtml(receipt.barcode_value)}</p>
         <p><strong>Student:</strong> ${escapeHtml(receipt.student_name)} (${escapeHtml(receipt.student_number)})</p>
         <p><strong>Hostel:</strong> ${escapeHtml(receipt.hostel_name)}</p>
         <p><strong>Room:</strong> ${escapeHtml(receipt.room_number || "Not assigned")}</p>

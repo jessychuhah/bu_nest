@@ -103,7 +103,7 @@ as
   where hostel.is_verified;
 
 alter table public.rooms
-  add column if not exists image_url_secondary text not null default '/images/hostel%20display.jpeg';
+  add column if not exists image_url_secondary text not null default '';
 
 drop function public.available_rooms(text, text);
 

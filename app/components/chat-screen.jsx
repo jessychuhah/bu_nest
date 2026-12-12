@@ -80,7 +80,7 @@ export default function ChatScreen({ supabase, user, profile, hasAssigned, hoste
     if (profileIds.length) {
       const { data: profiles, error: profileError } = await supabase
         .from("public_student_profiles")
-        .select("id, full_name, avatar_url, hostel_id, hostel_name, username, bio, room_number, admission_year")
+        .select("id, full_name, avatar_url, cover_image_url, hostel_id, hostel_name, username, bio, room_number, admission_year")
         .in("id", profileIds);
       if (profileError) {
         setError(`Couldn't load student profiles: ${profileError.message}`);
@@ -137,7 +137,7 @@ export default function ChatScreen({ supabase, user, profile, hasAssigned, hoste
       if (peerIds.length) {
         const { data: peers, error: peersError } = await supabase
           .from("public_student_profiles")
-          .select("id, full_name, avatar_url, hostel_name, username, bio, room_number, admission_year")
+          .select("id, full_name, avatar_url, cover_image_url, hostel_name, username, bio, room_number, admission_year")
           .in("id", peerIds);
         if (peersError) {
           setError(`Couldn't load direct message profiles: ${peersError.message}`);
@@ -216,7 +216,7 @@ export default function ChatScreen({ supabase, user, profile, hasAssigned, hoste
       if (senderIds.length) {
         const { data: profiles, error: profilesError } = await supabase
           .from("public_student_profiles")
-          .select("id, full_name, avatar_url, hostel_name, username, bio, room_number, admission_year")
+          .select("id, full_name, avatar_url, cover_image_url, hostel_name, username, bio, room_number, admission_year")
           .in("id", senderIds);
         if (profilesError) {
           setError(`Couldn't load message profiles: ${profilesError.message}`);

@@ -1,14 +1,22 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import ProfileAvatar from "./profile-avatar";
+import { useEffect, useState } from "react";
 
 const semesters = (() => {
   const year = new Date().getFullYear();
   return [`${year}-S1`, `${year}-S2`, `${year + 1}-S1`];
 })();
 
-export default function HostelDetails({ hostel, supabase, user, profile, booking, onBookingChange, onAuth, onOpenChat }) {
+const ratingCategories = [
+  ["safety", "Safety"],
+  ["cleanliness", "Cleanliness"],
+  ["waterPower", "Water & power"],
+  ["internet", "Internet"],
+  ["campusAccess", "Campus access"],
+  ["valueForMoney", "Value for money"],
+];
+
+export default function HostelDetails({ hostel, supabase, user, profile, booking, onBookingChange, onAuth, onOpenChat, onRatingsChange }) {
   const [activeTab, setActiveTab] = useState("About");
   const [semester, setSemester] = useState(semesters[0]);
   const [rooms, setRooms] = useState([]);
@@ -19,13 +27,27 @@ export default function HostelDetails({ hostel, supabase, user, profile, booking
   const [staffRole, setStaffRole] = useState("");
   const [pendingBookings, setPendingBookings] = useState([]);
   const [staffError, setStaffError] = useState("");
+  const [reviews, setReviews] = useState([]);
+  const [ratingError, setRatingError] = useState("");
+  const [ratingNotice, setRatingNotice] = useState("");
+  const [ratingBusy, setRatingBusy] = useState(false);
+  const [checkinCode, setCheckinCode] = useState("");
+  const [ratingForm, setRatingForm] = useState({
+    safety: 0,
+    cleanliness: 0,
+    waterPower: 0,
+    internet: 0,
+    campusAccess: 0,
+    valueForMoney: 0,
+  });
+  const [roomsPage, setRoomsPage] = useState(0);
   const tabs = ["About", "Rooms", "Facilities", "Reviews", "Location"];
 
   const selectedRoom = rooms.find((room) => room.id === roomId);
   const hostelBooking = booking?.hostel_id === hostel.id ? booking : null;
   const occupiedBooking = hostelBooking && ["pending", "approved"].includes(hostelBooking.status);
-  const displayedRooms = activeTab === "Rooms" || activeTab === "About";
-  const currentYear = useMemo(() => new Date().getFullYear(), []);
+  const visibleRooms = rooms.slice(roomsPage * 6, roomsPage * 6 + 6);
+  const approvedResident = Boolean(user && booking?.status === "approved" && booking?.hostel_id === hostel.id);
 
   useEffect(() => {
     let active = true;
@@ -54,12 +76,68 @@ export default function HostelDetails({ hostel, supabase, user, profile, booking
 
       const availableRooms = data || [];
       setRooms(availableRooms);
+      setRoomsPage(0);
       setRoomId((current) => availableRooms.some((room) => room.id === current) ? current : "");
     }
 
     void loadRooms();
     return () => { active = false; };
   }, [supabase, hostel.id, semester]);
+
+  useEffect(() => {
+    let active = true;
+    async function loadReviews() {
+      if (!supabase) return;
+      const { data, error } = await supabase.from("public_hostel_rating_reviews")
+        .select("id, hostel_id, safety, cleanliness, water_power, internet, campus_access, value_for_money, created_at")
+        .eq("hostel_id", hostel.id)
+        .order("created_at", { ascending: false })
+        .limit(50);
+      if (!active) return;
+      if (error) {
+        setRatingError(`Couldn't load verified student ratings: ${error.message}`);
+        return;
+      }
+      setReviews(data || []);
+      setRatingError("");
+    }
+    void loadReviews();
+    return () => { active = false; };
+  }, [supabase, hostel.id]);
+
+  useEffect(() => {
+    if (!supabase) return undefined;
+    let active = true;
+    const channel = supabase.channel(`hostel-rating-updates-${hostel.id}`)
+      .on("postgres_changes", {
+        event: "INSERT",
+        schema: "public",
+        table: "hostel_rating_events",
+        filter: `hostel_id=eq.${hostel.id}`,
+      }, async () => {
+        const { data, error } = await supabase.from("public_hostel_rating_reviews")
+          .select("id, hostel_id, safety, cleanliness, water_power, internet, campus_access, value_for_money, created_at")
+          .eq("hostel_id", hostel.id)
+          .order("created_at", { ascending: false })
+          .limit(50);
+        if (!active) return;
+        if (error) {
+          setRatingError(`A new rating arrived but couldn't be loaded: ${error.message}`);
+          return;
+        }
+        setReviews(data || []);
+        await onRatingsChange?.();
+      })
+      .subscribe((status) => {
+        if (active && (status === "CHANNEL_ERROR" || status === "TIMED_OUT")) {
+          setRatingError("Live rating updates are unavailable. Reload the page to see the latest ratings.");
+        }
+      });
+    return () => {
+      active = false;
+      void supabase.removeChannel(channel);
+    };
+  }, [supabase, hostel.id, onRatingsChange]);
 
   useEffect(() => {
     let active = true;
@@ -155,6 +233,44 @@ export default function HostelDetails({ hostel, supabase, user, profile, booking
 
   async function reviewBooking(id, status) {
     setStaffError("");
+  }
+
+  async function submitRating(event) {
+    event.preventDefault();
+    setRatingError("");
+    setRatingNotice("");
+    setRatingBusy(true);
+    try {
+      const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+      if (sessionError) throw new Error(`Couldn't verify your sign-in: ${sessionError.message}`);
+      const token = sessionData.session?.access_token;
+      if (!token) throw new Error("Sign in with the resident account to submit a rating.");
+      const response = await fetch("/api/hostels/ratings", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ code: checkinCode, hostelId: hostel.id, ...ratingForm }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "Couldn't submit your rating.");
+      setRatingNotice("Thank you. Your one-time check-in rating was recorded.");
+      setCheckinCode("");
+      setRatingForm({ safety: 0, cleanliness: 0, waterPower: 0, internet: 0, campusAccess: 0, valueForMoney: 0 });
+      const { data, error } = await supabase.from("public_hostel_rating_reviews")
+        .select("id, hostel_id, safety, cleanliness, water_power, internet, campus_access, value_for_money, created_at")
+        .eq("hostel_id", hostel.id)
+        .order("created_at", { ascending: false })
+        .limit(50);
+      if (error) throw new Error(`Rating saved, but the live review list did not refresh: ${error.message}`);
+      setReviews(data || []);
+      await onRatingsChange?.();
+    } catch (submitError) {
+      setRatingError(submitError.message);
+    } finally {
+      setRatingBusy(false);
+    }
     const { error } = await supabase
       .from("semester_bookings")
       .update({ status, reviewed_at: new Date().toISOString() })
@@ -174,22 +290,13 @@ export default function HostelDetails({ hostel, supabase, user, profile, booking
       </div>
 
       <section className="grid gap-4 xl:grid-cols-[1.1fr_1fr_300px]">
-        <div className="grid min-h-[230px] grid-cols-[1fr_82px] gap-2">
-          <div role="img" aria-label={`${hostel.name} hostel gallery`} className="relative min-h-[240px] rounded-xl bg-cover shadow-card" style={{ backgroundImage: `url('${hostel.imageUrl}')`, backgroundPosition: hostel.imagePosition }}>
-            <span className="absolute bottom-3 left-3 rounded bg-black/70 px-3 py-1 text-sm font-semibold text-white">▣ 1 / 6</span>
-          </div>
-          <div className="grid grid-rows-3 gap-2">
-            {[hostel.rooms[0]?.imagePosition, "43% 47%", "68% 47%"].map((position, index) => (
-              <div key={index} role="img" aria-label={`Gallery photo ${index + 2}`} className="rounded-lg bg-cover shadow-card" style={{ backgroundImage: `url('${hostel.imageUrl}')`, backgroundPosition: position }} />
-            ))}
-          </div>
-        </div>
+        <div role="img" aria-label={`${hostel.name} hostel photo`} className="min-h-[240px] rounded-xl bg-cover bg-center shadow-card" style={{ backgroundImage: hostel.imageUrl ? `url('${hostel.imageUrl}')` : undefined, backgroundPosition: hostel.imagePosition }} />
         <div className="py-1">
           <span className="inline-flex rounded-md bg-gold px-3 py-1 text-xs font-bold text-navy">✓ Verified Hostel</span>
           <h1 className="mt-2 text-3xl font-extrabold tracking-tight text-slate-900">{hostel.name}</h1>
           <p className="mt-1 text-sm text-slate-700">⌖ {hostel.landmark}</p>
-          <p className="mt-2 text-lg tracking-wide text-amber-500">★★★★★ <span className="text-sm font-bold text-slate-800">{hostel.rating}</span> <span className="text-xs text-slate-500">(120 reviews)</span></p>
-          <p className="mt-2 max-w-xl text-sm leading-relaxed text-slate-600">A modern and comfortable hostel offering a secure, conducive and friendly environment for students.</p>
+          <p className="mt-2 text-lg tracking-wide text-amber-500">{hostel.ratingCount ? "★".repeat(Math.round(hostel.rating)) : "☆☆☆☆☆"} <span className="text-sm font-bold text-slate-800">{hostel.ratingCount ? Number(hostel.rating).toFixed(1) : "Not rated yet"}</span> <span className="text-xs text-slate-500">({hostel.ratingCount || 0} verified check-ins)</span></p>
+          {hostel.description && <p className="mt-2 max-w-xl text-sm leading-relaxed text-slate-600">{hostel.description}</p>}
           <div className="mt-4 grid grid-cols-3 gap-2 sm:grid-cols-5">
             {hostel.facilities.slice(0, 5).map((facility, index) => <div key={facility} className="rounded-lg bg-amber-50 p-2 text-center text-[10px] font-medium text-slate-700"><span className="mb-1 block text-xl">{["🛡", "⌁", "▰", "♨", "⌂"][index]}</span>{facility}</div>)}
           </div>
@@ -223,7 +330,7 @@ export default function HostelDetails({ hostel, supabase, user, profile, booking
                 <div className="overflow-hidden rounded-lg border border-slate-200">
                   <div className="grid h-32 grid-cols-2 gap-1 bg-slate-100 p-1">
                     {[selectedRoom.image_url, selectedRoom.image_url_secondary || selectedRoom.image_url].map((imageUrl, index) => (
-                      <div key={`${imageUrl}-${index}`} role="img" aria-label={`Room ${selectedRoom.room_number} photo ${index + 1}`} className="rounded-md bg-cover bg-center" style={{ backgroundImage: `url('${imageUrl}')`, backgroundPosition: selectedRoom.image_position }} />
+                      <div key={`${imageUrl}-${index}`} role="img" aria-label={`Room ${selectedRoom.room_number} photo ${index + 1}`} className="rounded-md bg-slate-100 bg-cover bg-center" style={{ backgroundImage: imageUrl ? `url('${imageUrl}')` : undefined, backgroundPosition: selectedRoom.image_position }} />
                     ))}
                   </div>
                   <div className="p-3 text-xs">
@@ -239,8 +346,7 @@ export default function HostelDetails({ hostel, supabase, user, profile, booking
                 {busy ? "Sending request…" : "▦ &nbsp; Request booking"}
               </button>
               {(!user || !profile) && <p className="text-center text-[10px] text-slate-500">Student registration is required to request a room.</p>}
-              <p className="text-center text-[10px] text-slate-500">OR</p>
-              <button type="button" onClick={onOpenChat} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50">☏ &nbsp; Contact hostel</button>
+              {hostel.contact_phone ? <a href={`tel:${hostel.contact_phone}`} className="block w-full rounded-lg border border-slate-300 px-3 py-2 text-center text-xs font-semibold text-slate-800 hover:bg-slate-50">Contact hostel · {hostel.contact_phone}</a> : <p className="text-center text-[10px] text-slate-500">The hostel administrator has not added a contact phone.</p>}
             </form>
           )}
         </aside>
@@ -267,24 +373,57 @@ export default function HostelDetails({ hostel, supabase, user, profile, booking
       </nav>
 
       {activeTab === "Location" ? (
-        <section className="mt-4 rounded-xl bg-white p-6 shadow-card"><h2 className="text-lg font-bold text-slate-900">⌖ Location</h2><p className="mt-2 text-sm text-slate-600">{hostel.name} is {hostel.landmark}. It is convenient for students traveling to Busitema University.</p><div className="mt-4 grid h-48 place-items-center rounded-lg border border-slate-200 bg-slate-100 text-center text-sm text-slate-500">Campus area map preview<br /><strong className="text-navy">{hostel.landmark}</strong></div></section>
+        <section className="mt-4 rounded-xl bg-white p-6 shadow-card"><h2 className="text-lg font-bold text-slate-900">⌖ Location</h2><p className="mt-2 text-sm text-slate-600">{hostel.landmark}</p><a href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${hostel.name}, ${hostel.landmark}, Uganda`)}`} target="_blank" rel="noreferrer" className="mt-4 inline-flex rounded-lg bg-navy px-4 py-2 text-sm font-semibold text-white">Open location in Maps →</a></section>
       ) : activeTab === "Reviews" ? (
-        <section className="mt-4 grid gap-4 md:grid-cols-2">{["Brian Okello", "Aisha Nakaayi"].map((review, index) => <article key={review} className="rounded-xl bg-white p-5 shadow-card"><ProfileAvatar name={review} size="h-10 w-10" /><strong className="ml-3 text-sm text-slate-900">{review}</strong><p className="my-1 text-amber-500">★★★★★</p><p className="text-sm text-slate-600">{index === 0 ? "Great hostel! Clean, secure and very close to campus." : "Excellent services and friendly staff."}</p></article>)}</section>
+        <section className="mt-4 space-y-4">
+          {approvedResident && <form onSubmit={submitRating} className="rounded-xl border border-slate-200 bg-white p-5 shadow-card">
+            <h2 className="text-lg font-bold text-navy">Rate your first check-in</h2>
+            <p className="mt-1 text-xs text-slate-500">Ask the hostel administrator for a one-time check-in code. Each code can submit one rating.</p>
+            <label className="mt-4 block text-xs font-semibold">One-time check-in code
+              <input required value={checkinCode} onChange={(event) => setCheckinCode(event.target.value.toUpperCase())} placeholder="BN-…" maxLength={35} className="mt-1 h-10 w-full max-w-sm rounded-md border border-slate-300 px-3 font-mono text-sm" />
+            </label>
+            <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {ratingCategories.map(([field, label]) => <fieldset key={field}>
+                <legend className="text-xs font-semibold text-slate-700">{label}</legend>
+                <div className="mt-1 flex gap-1" role="radiogroup" aria-label={label}>
+                  {[1, 2, 3, 4, 5].map((score) => <button key={score} type="button" role="radio" aria-checked={ratingForm[field] === score} aria-label={`${score} of 5 for ${label}`} onClick={() => setRatingForm((current) => ({ ...current, [field]: score }))} className={`text-2xl ${ratingForm[field] >= score ? "text-amber-500" : "text-slate-300"}`}>★</button>)}
+                </div>
+              </fieldset>)}
+            </div>
+            {ratingError && <p role="alert" className="mt-3 text-xs text-rose-700">{ratingError}</p>}
+            {ratingNotice && <p role="status" className="mt-3 text-xs text-emerald-700">{ratingNotice}</p>}
+            <button type="submit" disabled={ratingBusy || ratingCategories.some(([field]) => ratingForm[field] < 1)} className="mt-4 rounded-lg bg-navy px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-50">{ratingBusy ? "Submitting…" : "Submit verified rating"}</button>
+          </form>}
+          {ratingError && !approvedResident && <p role="alert" className="rounded-lg bg-rose-50 p-3 text-xs text-rose-800">{ratingError}</p>}
+          {reviews.length ? <div className="grid gap-3 md:grid-cols-2">{reviews.map((review) => {
+            const scores = ratingCategories.map(([field]) => review[field === "waterPower" ? "water_power" : field === "campusAccess" ? "campus_access" : field === "valueForMoney" ? "value_for_money" : field]);
+            const average = scores.reduce((sum, score) => sum + score, 0) / scores.length;
+            return <article key={review.id} className="rounded-xl bg-white p-5 shadow-card">
+              <strong className="text-sm text-slate-900">Verified hostel check-in</strong>
+              <p className="my-1 text-amber-500">{"★".repeat(Math.round(average))}{"☆".repeat(5 - Math.round(average))} <span className="text-xs text-slate-600">{average.toFixed(1)} / 5</span></p>
+              <p className="text-xs text-slate-500">Submitted {new Date(review.created_at).toLocaleDateString()}</p>
+              <dl className="mt-3 grid grid-cols-2 gap-2 text-[10px] text-slate-600">{ratingCategories.map(([field, label], index) => <div key={field}><dt>{label}</dt><dd className="font-semibold">{scores[index]} / 5</dd></div>)}</dl>
+            </article>;
+          })}</div> : <p className="rounded-xl border border-dashed border-slate-300 bg-white p-8 text-center text-sm text-slate-500">No verified student ratings yet.</p>}
+        </section>
       ) : activeTab === "Facilities" ? (
-        <section className="mt-4 rounded-xl bg-white p-5 shadow-card"><h2 className="text-lg font-bold">Facilities & services</h2><div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{hostel.facilities.map((facility) => <div key={facility} className="rounded-lg border border-slate-100 p-4 text-sm">✓ &nbsp;{facility}</div>)}</div></section>
+        <section className="mt-4 rounded-xl bg-white p-5 shadow-card"><h2 className="text-lg font-bold">Facilities & services</h2>{hostel.facilities.length ? <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{hostel.facilities.map((facility) => <div key={facility} className="rounded-lg border border-slate-100 p-4 text-sm">✓ &nbsp;{facility}</div>)}</div> : <p className="mt-3 text-sm text-slate-500">No facilities have been listed by the hostel administrator.</p>}</section>
       ) : (
         <section className="mt-4 grid gap-4 lg:grid-cols-[1fr_1.5fr_280px]">
-          <article className="rounded-xl bg-white p-5 shadow-card"><h2 className="text-base font-bold text-slate-900">ⓘ &nbsp; About this hostel</h2><p className="mt-3 text-xs leading-relaxed text-slate-600">{hostel.name} is strategically located {hostel.landmark}, offering comfortable rooms, reliable Wi-Fi, and excellent services at affordable semester rates.</p><div className="mt-4 rounded-lg bg-amber-50 p-4"><h3 className="text-sm font-bold">🏆 Why choose {hostel.name}?</h3><ul className="mt-2 space-y-1 text-xs text-slate-700"><li>✓ Prime location near campus</li><li>✓ Modern and clean facilities</li><li>✓ Semester-based booking</li><li>✓ Friendly management</li></ul></div></article>
+          <article className="rounded-xl bg-white p-5 shadow-card"><h2 className="text-base font-bold text-slate-900">ⓘ &nbsp; About this hostel</h2><p className="mt-3 whitespace-pre-line text-xs leading-relaxed text-slate-600">{hostel.description || "The hostel administrator has not added a description yet."}</p><p className="mt-4 text-xs text-slate-600">⌖ {hostel.landmark}</p><p className="mt-2 text-xs text-slate-600">{hostel.residentCount || 0} students with approved bookings</p></article>
           <article className="rounded-xl bg-white p-4 shadow-card">
-            <div className="mb-3 flex items-center justify-between"><h2 className="font-bold text-slate-900">▰ &nbsp; Available rooms</h2><button type="button" onClick={() => setActiveTab("Rooms")} className="text-xs font-semibold text-amber-700">View all rooms →</button></div>
+            <div className="mb-3 flex items-center justify-between"><h2 className="font-bold text-slate-900">▰ &nbsp; Available rooms</h2><span className="text-[10px] text-slate-500">{rooms.length} available</span></div>
             {roomError ? <p className="rounded-lg bg-amber-50 p-4 text-xs text-amber-900">{roomError}</p> : rooms.length ? (
-              <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">{rooms.map((room) => <article key={room.id} className="overflow-hidden rounded-lg border border-slate-200"><div role="img" aria-label={`Room ${room.room_number}`} className="h-24 bg-cover" style={{ backgroundImage: `url('${room.image_url}')`, backgroundPosition: room.image_position }} /><div className="p-2.5"><h3 className="text-xs font-bold">Room {room.room_number} · {room.room_type}</h3><p className="mt-1 text-[10px] text-slate-600">UGX {room.price_per_semester.toLocaleString("en-UG")} / Semester</p><button type="button" onClick={() => { setRoomId(room.id); document.getElementById("room-booking")?.scrollIntoView({ behavior: "smooth" }); }} className="mt-2 w-full rounded-md bg-navy px-2 py-2 text-[10px] font-semibold text-white hover:bg-blue-950">Select room →</button></div></article>)}</div>
+              <>
+                <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">{visibleRooms.map((room) => <article key={room.id} className="overflow-hidden rounded-lg border border-slate-200"><div className="grid h-24 grid-cols-2 gap-0.5 bg-slate-100"><div role="img" aria-label={`Room ${room.room_number} photo 1`} className="bg-slate-100 bg-cover bg-center" style={{ backgroundImage: room.image_url ? `url('${room.image_url}')` : undefined, backgroundPosition: room.image_position }} /><div role="img" aria-label={`Room ${room.room_number} photo 2`} className="bg-slate-100 bg-cover bg-center" style={{ backgroundImage: room.image_url_secondary || room.image_url ? `url('${room.image_url_secondary || room.image_url}')` : undefined, backgroundPosition: room.image_position }} /></div><div className="p-2.5"><h3 className="text-xs font-bold">Room {room.room_number} · {room.room_type}</h3><p className="mt-1 text-[10px] text-slate-600">UGX {room.price_per_semester.toLocaleString("en-UG")} / Semester</p><button type="button" onClick={() => { setRoomId(room.id); document.getElementById("room-booking")?.scrollIntoView({ behavior: "smooth" }); }} className="mt-2 w-full rounded-md bg-navy px-2 py-2 text-[10px] font-semibold text-white hover:bg-blue-950">Select room →</button></div></article>)}</div>
+                {rooms.length > 6 && <div className="mt-3 flex items-center justify-end gap-2"><span className="mr-1 text-[10px] text-slate-500">Showing {roomsPage * 6 + 1}–{Math.min((roomsPage + 1) * 6, rooms.length)} of {rooms.length}</span><button type="button" disabled={roomsPage === 0} onClick={() => setRoomsPage((current) => Math.max(0, current - 1))} aria-label="Previous rooms" className="rounded border border-slate-300 px-2.5 py-1 text-xs disabled:opacity-40">←</button><button type="button" disabled={(roomsPage + 1) * 6 >= rooms.length} onClick={() => setRoomsPage((current) => current + 1)} className="rounded bg-navy px-3 py-1.5 text-[10px] font-semibold text-white disabled:opacity-40">View others →</button></div>}
+              </>
             ) : <p className="rounded-lg bg-slate-50 p-4 text-xs text-slate-500">No rooms are currently available for {semester}.</p>}
           </article>
-          <aside className="rounded-xl bg-white p-4 shadow-card"><h2 className="font-bold text-slate-900">☁ Student reviews</h2><div className="mt-4 space-y-4 text-xs"><p><strong>Brian Okello</strong><span className="block text-amber-500">★★★★★</span><span className="text-slate-600">“Great hostel! Clean, secure and very close to campus.”</span></p><p><strong>Aisha Nakaayi</strong><span className="block text-amber-500">★★★★★</span><span className="text-slate-600">“Excellent services and friendly staff.”</span></p><button type="button" onClick={() => setActiveTab("Reviews")} className="font-semibold text-amber-700">See more reviews →</button></div></aside>
+          <aside className="rounded-xl bg-white p-4 shadow-card"><h2 className="font-bold text-slate-900">Verified student ratings</h2><p className="mt-3 text-3xl font-bold text-navy">{hostel.ratingCount ? Number(hostel.rating).toFixed(1) : "—"}<span className="text-sm font-normal text-slate-500"> / 5</span></p><p className="mt-1 text-xs text-slate-500">{hostel.ratingCount || 0} one-time check-in ratings</p><button type="button" onClick={() => setActiveTab("Reviews")} className="mt-4 font-semibold text-amber-700">View verified ratings →</button></aside>
         </section>
       )}
-      <footer className="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-xl bg-navy px-5 py-4 text-xs text-white"><span>🎓 &nbsp; A better stay for a brighter future</span><span>🛡 &nbsp; Secure & comfortable</span><span>🤝 &nbsp; Student focused</span></footer>
+      <footer className="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-xl bg-navy px-5 py-4 text-xs text-white"><span>🎓 &nbsp; BU Nest student accommodation</span><span>✓ &nbsp; Verified hostel listing</span><span>★ &nbsp; Ratings from verified check-ins</span></footer>
     </main>
   );
 }

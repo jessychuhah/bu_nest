@@ -4,17 +4,10 @@ create table public.hostels (
   code text not null unique check (code ~ '^[0-9]{3}$'),
   landmark text not null,
   rating numeric(2, 1) not null default 4.5,
-  image_url text not null default '/images/hostel%20display.jpeg',
+  image_url text not null default '',
   image_position text not null default '50% 48%',
   is_verified boolean not null default true
 );
-
-insert into public.hostels (id, name, code, landmark, rating, image_position) values
-  ('grace', 'Grace Residence', '333', 'Near Busitema Main Campus', 4.8, '20% 48%'),
-  ('campus', 'Campus Haven', '334', 'Near Engineering Block', 4.6, '43% 48%'),
-  ('unistay', 'UniStay Hostel', '335', 'Near University Library', 4.7, '68% 48%'),
-  ('comfort', 'Student Comfort Hostel', '336', 'Near Main Gate', 4.5, '88% 48%')
-on conflict (id) do nothing;
 
 create table public.student_id_counters (
   hostel_id text not null references public.hostels(id) on delete cascade,
@@ -52,18 +45,6 @@ create table public.rooms (
   is_active boolean not null default true,
   unique (hostel_id, room_number)
 );
-
-insert into public.rooms (hostel_id, room_number, room_type, price_per_semester, image_url, image_position) values
-  ('grace', '1', 'Single Room', 450000, '/images/hostel%20display.jpeg', '20% 47%'),
-  ('grace', '2', 'Double Room', 300000, '/images/hostel%20display.jpeg', '43% 47%'),
-  ('grace', '3', 'Shared Room', 180000, '/images/hostel%20display.jpeg', '68% 47%'),
-  ('campus', '1', 'Single Room', 420000, '/images/hostel%20display.jpeg', '43% 47%'),
-  ('campus', '2', 'Double Room', 300000, '/images/hostel%20display.jpeg', '68% 47%'),
-  ('unistay', '1', 'Single Room', 500000, '/images/hostel%20display.jpeg', '20% 47%'),
-  ('unistay', '2', 'Shared Room', 220000, '/images/hostel%20display.jpeg', '68% 47%'),
-  ('comfort', '1', 'Double Room', 320000, '/images/hostel%20display.jpeg', '43% 47%'),
-  ('comfort', '2', 'Shared Room', 200000, '/images/hostel%20display.jpeg', '68% 47%')
-on conflict (hostel_id, room_number) do nothing;
 
 create table public.semester_bookings (
   id uuid primary key default gen_random_uuid(),
@@ -107,11 +88,7 @@ create table public.chat_rooms (
 insert into public.chat_rooms (slug, name, kind, hostel_id) values
   ('all-students', 'All Students Chat', 'community', null),
   ('campus-community', 'Campus Community', 'community', null),
-  ('new-students', 'New Students Q&A', 'community', null),
-  ('hostel-grace', 'Grace Residence Chat', 'hostel', 'grace'),
-  ('hostel-campus', 'Campus Haven Chat', 'hostel', 'campus'),
-  ('hostel-unistay', 'UniStay Hostel Chat', 'hostel', 'unistay'),
-  ('hostel-comfort', 'Student Comfort Hostel Chat', 'hostel', 'comfort')
+  ('new-students', 'New Students Q&A', 'community', null)
 on conflict (slug) do nothing;
 
 create table public.chat_room_members (

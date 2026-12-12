@@ -7,6 +7,10 @@ export default function StudentProfileDialog({ profile, onClose, isOwnProfile = 
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const [avatarFile, setAvatarFile] = useState(null);
+  const [coverFile, setCoverFile] = useState(null);
+  const [avatarPreview, setAvatarPreview] = useState("");
+  const [coverPreview, setCoverPreview] = useState("");
   const [form, setForm] = useState({
     fullName: "",
     username: "",
@@ -25,7 +29,29 @@ export default function StudentProfileDialog({ profile, onClose, isOwnProfile = 
     });
     setEditing(false);
     setError("");
+    setAvatarFile(null);
+    setCoverFile(null);
   }, [profile]);
+
+  useEffect(() => {
+    if (!avatarFile) {
+      setAvatarPreview("");
+      return undefined;
+    }
+    const url = URL.createObjectURL(avatarFile);
+    setAvatarPreview(url);
+    return () => URL.revokeObjectURL(url);
+  }, [avatarFile]);
+
+  useEffect(() => {
+    if (!coverFile) {
+      setCoverPreview("");
+      return undefined;
+    }
+    const url = URL.createObjectURL(coverFile);
+    setCoverPreview(url);
+    return () => URL.revokeObjectURL(url);
+  }, [coverFile]);
 
   if (!profile) return null;
 
@@ -41,18 +67,45 @@ export default function StudentProfileDialog({ profile, onClose, isOwnProfile = 
       room_number: form.roomNumber.trim() || null,
       gender: form.gender,
     };
-    const { data, error: saveError } = await supabase.from("student_profiles")
-      .update(updates)
-      .eq("id", profile.id)
-      .select("full_name, username, bio, room_number, gender")
-      .single();
-    setSaving(false);
-    if (saveError) {
-      setError(saveError.code === "23505" ? "That username is already in use." : `Couldn't save your profile: ${saveError.message}`);
-      return;
+    try {
+      if (avatarFile || coverFile) {
+        const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+        if (sessionError) throw new Error(`Couldn't verify your sign-in: ${sessionError.message}`);
+        const token = sessionData.session?.access_token;
+        if (!token) throw new Error("Your session expired. Sign in again.");
+
+        for (const [file, field] of [[avatarFile, "avatar_url"], [coverFile, "cover_image_url"]]) {
+          if (!file) continue;
+          const form = new FormData();
+          form.append("file", file);
+          form.append("category", "profiles");
+          form.append("profileId", profile.id);
+          const response = await fetch("/api/media/upload", {
+            method: "POST",
+            headers: { Authorization: `Bearer ${token}` },
+            body: form,
+          });
+          const result = await response.json();
+          if (!response.ok) throw new Error(result.error || "Couldn't upload your profile image.");
+          updates[field] = result.url;
+        }
+      }
+
+      const { data, error: saveError } = await supabase.from("student_profiles")
+        .update(updates)
+        .eq("id", profile.id)
+        .select("full_name, username, bio, room_number, gender, avatar_url, cover_image_url")
+        .single();
+      if (saveError) {
+        throw new Error(saveError.code === "23505" ? "That username is already in use." : `Couldn't save your profile: ${saveError.message}`);
+      }
+      onProfileChange?.({ ...profile, ...data });
+      setEditing(false);
+    } catch (saveError) {
+      setError(saveError.message);
+    } finally {
+      setSaving(false);
     }
-    onProfileChange?.({ ...profile, ...data });
-    setEditing(false);
   }
 
   return (
@@ -63,14 +116,20 @@ export default function StudentProfileDialog({ profile, onClose, isOwnProfile = 
       }}
     >
       <section role="dialog" aria-modal="true" aria-labelledby="student-profile-heading" className="relative w-full max-w-md overflow-hidden rounded-2xl bg-white text-slate-800 shadow-2xl">
-        <div className="h-24 bg-gradient-to-r from-navy to-blue-900" />
+        <div className="h-24 bg-cover bg-center" style={{ backgroundImage: coverPreview ? `url('${coverPreview}')` : profile.cover_image_url ? `url('${profile.cover_image_url}')` : "linear-gradient(90deg, #071a33, #1e3a8a)" }} />
         <button type="button" aria-label="Close profile" onClick={onClose} className="absolute right-4 top-3 rounded-full bg-white/15 px-2 text-2xl text-white hover:bg-white/25">×</button>
         <div className="-mt-12 px-6 pb-6">
-          <ProfileAvatar name={profile.full_name} src={profile.avatar_url} size="h-20 w-20" className="border-4 border-white" />
+          <ProfileAvatar name={profile.full_name} src={avatarPreview || profile.avatar_url} size="h-20 w-20" className="border-4 border-white" />
           <h2 id="student-profile-heading" className="mt-3 text-xl font-bold">{profile.full_name || "BU Nest student"}</h2>
           <p className="text-sm font-semibold text-blue-800">@{profile.username || "student"}</p>
           {editing ? (
             <form onSubmit={saveProfile} className="mt-4 grid gap-3">
+              <label className="text-xs font-semibold">Profile photo
+                <input type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => setAvatarFile(event.target.files?.[0] || null)} className="mt-1 block w-full text-xs" />
+              </label>
+              <label className="text-xs font-semibold">Profile background photo
+                <input type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => setCoverFile(event.target.files?.[0] || null)} className="mt-1 block w-full text-xs" />
+              </label>
               <label className="text-xs font-semibold">Full name
                 <input required maxLength={120} value={form.fullName} onChange={(event) => setForm({ ...form, fullName: event.target.value })} className="mt-1 h-10 w-full rounded-md border border-slate-300 px-3 text-sm font-normal" />
               </label>

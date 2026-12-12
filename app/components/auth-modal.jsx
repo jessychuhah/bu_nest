@@ -105,7 +105,7 @@ export default function AuthModal({ mode, hostels, onClose, onModeChange, onSubm
               </>
             ) : null}
             <label className="block text-xs font-semibold">{signingUp ? "Email address" : "Email or BU Nest number"}
-              <input required type={signingUp ? "email" : "text"} value={email} onChange={(event) => setEmail(event.target.value)} autoComplete="username" className="mt-1 h-11 w-full rounded-lg border border-slate-200 px-3 text-sm font-normal outline-none focus:border-blue-500" placeholder={signingUp ? "you@example.com" : "you@example.com or BU261233333"} />
+              <input required type={signingUp ? "email" : "text"} value={email} onChange={(event) => setEmail(event.target.value)} autoComplete="username" className="mt-1 h-11 w-full rounded-lg border border-slate-200 px-3 text-sm font-normal outline-none focus:border-blue-500" placeholder={signingUp ? "you@example.com" : "you@example.com or BU260000000"} />
             </label>
             <label className="block text-xs font-semibold">Password
               <input required type="password" minLength="8" value={password} onChange={(event) => setPassword(event.target.value)} autoComplete={signingUp ? "new-password" : "current-password"} className="mt-1 h-11 w-full rounded-lg border border-slate-200 px-3 text-sm font-normal outline-none focus:border-blue-500" placeholder="At least 8 characters" />

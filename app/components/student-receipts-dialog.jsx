@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { renderBarcodeSvg } from "../../lib/receipt-barcode";
 
 function escapeHtml(value) {
   return String(value || "").replace(/[&<>"']/g, (character) => ({
@@ -12,9 +13,11 @@ function escapeHtml(value) {
   })[character]);
 }
 
-function downloadReceipt(receipt) {
+async function downloadReceipt(receipt, onError) {
+  if (!receipt.approved_at) return;
   const details = [
     ["Receipt number", receipt.receipt_number],
+    ["Barcode reference", receipt.barcode_value],
     ["Student", `${receipt.student_name} (${receipt.student_number})`],
     ["Hostel", receipt.hostel_name],
     ["Room", receipt.room_number || "Not assigned"],
@@ -24,7 +27,14 @@ function downloadReceipt(receipt) {
     ["Received", new Date(receipt.issued_at).toLocaleString()],
   ];
   const rows = details.map(([label, value]) => `<tr><th>${escapeHtml(label)}</th><td>${escapeHtml(value)}</td></tr>`).join("");
-  const html = `<!doctype html><html><head><meta charset="utf-8"><title>${escapeHtml(receipt.receipt_number)}</title><style>body{font:16px Arial,sans-serif;color:#162a49;max-width:680px;margin:48px auto;padding:24px}h1{border-bottom:3px solid #e8b94f;padding-bottom:12px}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:12px;border-bottom:1px solid #ddd}th{width:35%;color:#526079}.print{margin-top:24px;padding:10px 18px;background:#162a49;color:white;border:0;border-radius:6px;cursor:pointer}@media print{.print{display:none}body{margin:0}}</style></head><body><h1>BU Nest payment receipt</h1><table>${rows}</table><button class="print" onclick="window.print()">Print receipt</button></body></html>`;
+  let barcode;
+  try {
+    barcode = await renderBarcodeSvg(receipt.barcode_value);
+  } catch {
+    onError("Couldn't generate the receipt barcode.");
+    return;
+  }
+  const html = `<!doctype html><html><head><meta charset="utf-8"><title>${escapeHtml(receipt.receipt_number)}</title><style>body{font:16px Arial,sans-serif;color:#162a49;max-width:680px;margin:48px auto;padding:24px}header{display:flex;align-items:center;gap:18px}header img{width:90px;height:90px;object-fit:contain}h1{border-bottom:3px solid #e8b94f;padding-bottom:12px}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:12px;border-bottom:1px solid #ddd}th{width:35%;color:#526079}.barcode{margin-top:20px;text-align:center}.barcode svg{max-width:100%;height:48px}.print{margin-top:24px;padding:10px 18px;background:#162a49;color:white;border:0;border-radius:6px;cursor:pointer}@media print{.print{display:none}body{margin:0}}</style></head><body><header><img src="${window.location.origin}/images/bu-nest-seal.jpg" alt="BU Nest official seal"><div><p>BU NEST · OFFICIAL RECEIPT</p><h1>Payment receipt</h1></div></header><table>${rows}</table><div class="barcode">${barcode}<p>${escapeHtml(receipt.barcode_value)}</p></div><p>Admin approved on ${escapeHtml(new Date(receipt.approved_at).toLocaleString())}</p><button class="print" onclick="window.print()">Print receipt</button></body></html>`;
   const url = URL.createObjectURL(new Blob([html], { type: "text/html;charset=utf-8" }));
   const anchor = document.createElement("a");
   anchor.href = url;
@@ -78,8 +88,9 @@ export default function StudentReceiptsDialog({ supabase, onClose }) {
                   <strong className="text-sm text-slate-900">{receipt.receipt_number}</strong>
                   <p className="mt-1 text-xs text-slate-600">{receipt.hostel_name} · Room {receipt.room_number || "—"} · {receipt.semester_code || "No booking linked"}</p>
                   <p className="mt-1 text-xs text-slate-500">UGX {Number(receipt.amount_ugx).toLocaleString("en-UG")} · {new Date(receipt.issued_at).toLocaleDateString()} · {receipt.email_sent_at ? "Emailed" : "Email not sent"}</p>
+                  <p className="mt-1 font-mono text-[10px] text-slate-500">{receipt.barcode_value} · {receipt.approved_at ? "Admin approved" : "Awaiting admin approval"}</p>
                 </div>
-                <button type="button" onClick={() => downloadReceipt(receipt)} className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50">Download receipt</button>
+                <button type="button" disabled={!receipt.approved_at} onClick={() => { void downloadReceipt(receipt, setError); }} className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40">{receipt.approved_at ? "Download receipt" : "Awaiting approval"}</button>
               </article>
             ))}
           </div>

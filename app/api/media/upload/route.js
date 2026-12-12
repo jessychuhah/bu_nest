@@ -16,7 +16,6 @@ export async function POST(request) {
 
   const access = await getStaffAccess(context.admin, context.user.id);
   if (access.error) return access.error;
-  if (!access.isAdmin) return apiError("Only admins can upload public listing images.", 403);
 
   const accountId = process.env.R2_ACCOUNT_ID;
   const accessKeyId = process.env.R2_ACCESS_KEY_ID;
@@ -35,8 +34,12 @@ export async function POST(request) {
   }
   const file = form.get("file");
   const category = form.get("category");
-  if (!(file instanceof File) || !["hostels", "rooms"].includes(category)) {
+  const profileId = form.get("profileId");
+  if (!(file instanceof File) || !["hostels", "rooms", "profiles"].includes(category)) {
     return apiError("Choose a valid hostel or room image.", 400);
+  }
+  if (category === "profiles" ? profileId !== context.user.id : !access.isAdmin) {
+    return apiError(category === "profiles" ? "You can only upload images for your own profile." : "Only admins can upload public listing images.", 403);
   }
   if (file.size < 1 || file.size > maximumImageSize) {
     return apiError("Images must be smaller than 8 MB.", 400);
@@ -51,7 +54,9 @@ export async function POST(request) {
   try {
     const baseUrl = new URL(publicBaseUrl);
     if (baseUrl.protocol !== "https:") return apiError("R2 public image URL must use HTTPS.", 503);
-    const key = `${category}/${randomUUID()}.${type.extension}`;
+    const key = category === "profiles"
+      ? `profiles/${context.user.id}/${randomUUID()}.${type.extension}`
+      : `${category}/${randomUUID()}.${type.extension}`;
     const client = new S3Client({
       region: "auto",
       endpoint: `https://${accountId}.r2.cloudflarestorage.com`,
